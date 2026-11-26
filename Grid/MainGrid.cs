@@ -221,10 +221,8 @@ public class MainGrid : MonoBehaviour
         var basePrefab = _cellPrefab ?? gm.CellPrefab;
         if (basePrefab == null) return;
 
-        float cellStep = gm.CellStep;
-        int stepPixels = Mathf.RoundToInt(cellStep * 16f);
-        float wx = (x * stepPixels) / 16f;
-        float wy = (y * stepPixels) / 16f;
+        // Position monde : formule partagée (GridGeometry), identique à l arène.
+        Vector3 world = GridGeometry.CellToWorld(x, y, gm.CellSize, gm.CellSpacing, 0f);
 
         var cell = gm.Grid[x, y];
         // BiomeDatabase : priorité MainGrid, fallback GridManager
@@ -233,7 +231,7 @@ public class MainGrid : MonoBehaviour
             ? biomeDb.GetCellPrefab(cell.Biome) ?? basePrefab
             : basePrefab;
 
-        var go = Instantiate(prefab, new Vector3(wx, wy, 0f), Quaternion.identity, transform);
+        var go = Instantiate(prefab, world, Quaternion.identity, transform);
 
         var baseView = go.GetComponent<CellViewBase>();
         if (baseView != null)
@@ -386,88 +384,15 @@ public class MainGrid : MonoBehaviour
         var gm = GridManager.Instance;
         if (gm == null) return;
 
-        for (int y = 0; y < gm.Height; y++)
+        // Logique partagée avec l arène (StageVisuals) : tronc / canopée / cime /
+        // buisson + transitions forêt↔plage. Même calcul qu avant, factorisé.
+        int viewW = _cellViews.GetLength(0);
+        int viewH = _cellViews.GetLength(1);
+        TreeLayerResolver.RefreshColumn(gm, x, (xx, yy) =>
         {
-            if (y >= _cellViews.GetLength(1)) break;
-
-            var cell = gm.Grid[x, y];
-            var view = _cellViews[x, y];
-            if (view == null || cell == null) continue;
-            if (cell.IsRevealed) continue;
-            if (cell.IsCoastWater) continue; // eau = pas d'arbres
-
-            // Seuls Forest et Beach ont des arbres/palmiers
-            bool isForest = (cell.Biome == BiomeType.Forest);
-            bool isBeach = (cell.Biome == BiomeType.Beach);
-            if (!isForest && !isBeach) continue;
-
-            // Calculer le layer selon les voisins révélés
-            // Coast water compte comme "revealed" pour que le tronc apparaisse au bord de mer
-            var belowCell = (y > 0) ? gm.Grid[x, y - 1] : null;
-            var aboveCell = (y < gm.Height - 1) ? gm.Grid[x, y + 1] : null;
-            bool belowRevealed = (y == 0) || belowCell.IsRevealed || belowCell.IsCoastWater;
-            bool aboveRevealed = (y >= gm.Height - 1) || aboveCell.IsRevealed || aboveCell.IsCoastWater;
-
-            ForestCellView.TreeLayerType type;
-            if (belowRevealed && aboveRevealed) type = ForestCellView.TreeLayerType.Buisson;
-            else if (belowRevealed) type = ForestCellView.TreeLayerType.Trunk;
-            else if (aboveRevealed) type = ForestCellView.TreeLayerType.Cime;
-            else type = ForestCellView.TreeLayerType.Canopy;
-
-            // Appliquer au bon biome
-            if (isForest)
-            {
-                var fv = view as ForestCellView;
-                if (fv != null)
-                {
-                    fv.SetTreeLayer(type);
-
-                    // Transition canopée vers plage
-                    if (type == ForestCellView.TreeLayerType.Canopy)
-                    {
-                        bool palmAbove = (y + 1 < gm.Height
-                            && !gm.Grid[x, y + 1].IsRevealed
-                            && gm.Grid[x, y + 1].Biome == BiomeType.Beach);
-                        bool palmBelow = (y - 1 >= 0
-                            && !gm.Grid[x, y - 1].IsRevealed
-                            && gm.Grid[x, y - 1].Biome == BiomeType.Beach);
-
-                        if (palmAbove)
-                            fv.SetCanopyTransition(true, isAbove: true);
-                        else if (palmBelow)
-                            fv.SetCanopyTransition(true, isAbove: false);
-                        else
-                            fv.SetCanopyTransition(false, false);
-                    }
-                }
-            }
-            else // Beach
-            {
-                var bv = view as BeachCellView;
-                if (bv != null)
-                {
-                    bv.SetTreeLayer(type);
-
-                    // Transition canopée vers forêt
-                    if (type == ForestCellView.TreeLayerType.Canopy)
-                    {
-                        bool treeAbove = (y + 1 < gm.Height
-                            && !gm.Grid[x, y + 1].IsRevealed
-                            && gm.Grid[x, y + 1].Biome == BiomeType.Forest);
-                        bool treeBelow = (y - 1 >= 0
-                            && !gm.Grid[x, y - 1].IsRevealed
-                            && gm.Grid[x, y - 1].Biome == BiomeType.Forest);
-
-                        if (treeAbove)
-                            bv.SetCanopyTransition(true, isAbove: true);
-                        else if (treeBelow)
-                            bv.SetCanopyTransition(true, isAbove: false);
-                        else
-                            bv.SetCanopyTransition(false, false);
-                    }
-                }
-            }
-        }
+            if (xx < 0 || yy < 0 || xx >= viewW || yy >= viewH) return null;
+            return _cellViews[xx, yy] as ITreeLayer;
+        });
     }
 
     // ── Refresh global ────────────────────────────────────────────────────────

@@ -111,10 +111,20 @@ public class HeroStateMachine
             HeroPhase.Idle, HeroPhase.Flinching, HeroPhase.Dead
         },
 
-            // Depuis Flinching : vers Idle (fin anim hurt)
+            // Depuis Flinching : le flinch est bref et ne doit pas bloquer les
+            // commandes. Enchainement libre vers toute action (comme UILocked),
+            // ce qui evite les REJETE si le joueur clique pile pendant un hurt.
             [HeroPhase.Flinching] = new HashSet<HeroPhase>
         {
-            HeroPhase.Idle, HeroPhase.Dead
+            HeroPhase.Idle,
+            HeroPhase.Attacking,
+            HeroPhase.Moving,
+            HeroPhase.Calculating,
+            HeroPhase.Jumping,
+            HeroPhase.Revealing,
+            HeroPhase.UILocked,
+            HeroPhase.Trapped,
+            HeroPhase.Dead
         },
 
             // Depuis UILocked : vers Idle OU toute phase d action qui peut

@@ -71,7 +71,9 @@ public class HeroJump : MonoBehaviour
         if (IsJumping) return false;
 
         var cell = gm.GetCell(target.x, target.y);
-        if (cell == null || cell.IsRevealed) return false;
+        // Cible interdite : révélée, ou obstacle (mur, eau, montagne, plateau
+        // verrouillé) — on ne peut jamais atterrir dessus ni franchir ainsi.
+        if (cell == null || cell.IsRevealed || cell.IsObstacle) return false;
 
         int dist = Mathf.Max(
             Mathf.Abs(target.x - from.x),
@@ -82,6 +84,20 @@ public class HeroJump : MonoBehaviour
             EventBus.Publish(new OnNotification
             {
                 Message = "Trop loin pour sauter ! (max " + _maxJumpDistance + " cases)",
+                Type = NotificationType.Warning
+            });
+            return false;
+        }
+
+        // Interdire de survoler un obstacle (mur de grotte, eau, vide, montagne) :
+        // on ne saute que par-dessus des cases cachées franchissables (arbres,
+        // palmiers, roche cachée). Si un mur est sur la trajectoire, le héros
+        // contournera (le launchpad est déjà choisi hors des cases bloquées).
+        if (!IsJumpPathClear(from, target, gm))
+        {
+            EventBus.Publish(new OnNotification
+            {
+                Message = "Un mur bloque la trajectoire du saut !",
                 Type = NotificationType.Warning
             });
             return false;
@@ -101,7 +117,9 @@ public class HeroJump : MonoBehaviour
 
         var cell = gm.GetCell(target.x, target.y);
         if (cell == null) return false;
-        // Accepte cases revelees ET non revelees
+        // Accepte cases revelees ET non revelees, mais JAMAIS un obstacle
+        // (mur, eau, montagne, plateau verrouillé).
+        if (cell.IsObstacle) return false;
 
         int dist = Mathf.Max(
             Mathf.Abs(target.x - from.x),
@@ -109,7 +127,32 @@ public class HeroJump : MonoBehaviour
 
         if (dist < 1 || dist > _maxJumpDistance) return false;
 
+        // Même garde qu above : pas de survol de mur. Silencieux ici — c est le
+        // chemin de navigation auto, qui contournera de lui-même.
+        if (!IsJumpPathClear(from, target, gm)) return false;
+
         StartCoroutine(JumpRoutine(from, target, gm));
+        return true;
+    }
+
+    /// <summary>
+    /// Vérifie que les cases STRICTEMENT entre le départ et l arrivée ne sont pas
+    /// des obstacles (mur de grotte, eau, vide, montagne). On n autorise le survol
+    /// que de cases cachées franchissables. Corrige le piège « sauter par-dessus un
+    /// mur d une case d épaisseur » (arène ET grotte de l aventure).
+    /// </summary>
+    private bool IsJumpPathClear(Vector2Int from, Vector2Int target, IGridContext gm)
+    {
+        int dx = target.x - from.x, dy = target.y - from.y;
+        int steps = Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy));
+        if (steps <= 1) return true; // adjacent : rien à survoler
+        for (int i = 1; i < steps; i++)
+        {
+            int x = from.x + Mathf.RoundToInt((float)dx * i / steps);
+            int y = from.y + Mathf.RoundToInt((float)dy * i / steps);
+            var c = gm.GetCell(x, y);
+            if (c == null || c.IsObstacle) return false; // mur sur la trajectoire
+        }
         return true;
     }
 

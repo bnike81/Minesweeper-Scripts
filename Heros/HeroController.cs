@@ -271,6 +271,43 @@ public class HeroController : MonoBehaviour
             return;
         }
 
+        // ── Tir à distance : arme à distance équipée + cible à portée + terrain visable ──
+        //   Montagnes non visables ; mur cave déjà filtré ci-dessus ; mer, arbres et
+        //   cases cachées visables. Hors portée / montagne → on laisse le clic normal.
+        var ranged = HeroCombat.Instance;
+        if (ranged != null && ranged.IsRangedEquipped)
+        {
+            // Sous-étape 4 : on TIRE sur une case CACHÉE (brouillard / arbre) OU sur un
+            // ENNEMI, à portée (Chebyshev). Terrain NON visable → clic NORMAL :
+            //   - sol RÉVÉLÉ (sans ennemi) / item → déplacement / ramassage
+            //   - MONTAGNE → non visable
+            //   - MER vide → non visable (un volant au-dessus est un ENNEMI, donc visable)
+            //   - HORS PORTÉE → clic normal (approche mêlée possible)
+            // Mur cave déjà filtré plus haut.
+            bool mountainTgt = cell != null && cell.IsMountainReserved;
+            bool enemyTgt = hasEnemyPhys || (cell != null && cell.IsRevealed && cell.IsEnemy);
+            bool hiddenTgt = cell != null && !cell.IsRevealed && !cell.IsCoastWater; // brouillard/arbre
+            bool inRange = chebyDist <= ranged.CurrentWeaponRange;
+            if ((enemyTgt || hiddenTgt) && !mountainTgt && inRange)
+            {
+                Debug.Log("<color=#88FFFF>[HeroClick]</color> → TIR " + ranged.CurrentWeapon
+                          + " sur (" + tx + "," + ty + ") dist=" + chebyDist
+                          + " (enemy=" + enemyTgt + " hidden=" + hiddenTgt + ")");
+                EventBus.Publish(new OnHeroActionPerformed());
+                ranged.FireRanged(target, activeGrid.GridToWorld(tx, ty));
+                return;
+            }
+
+            // Arme à distance équipée : une case CACHÉE non tirée (hors portée, montagne,
+            // mer vide) ne doit JAMAIS être révélée par approche/saut — le tir est la seule
+            // interaction avec le hidden. La révélation par déplacement est réservée à
+            // l'ÉPÉE. (La révélation « n'importe où » au clic = confort dev → futur cheat
+            // GameModeConfig, épée uniquement.)
+            if (cell == null || !cell.IsRevealed)
+                return;
+            // Case révélée (sol / item) → flux normal : déplacement / ramassage.
+        }
+
         if (cell != null && cell.IsRevealed && cell.IsEnemy)
         {
             Debug.Log("<color=#88FFFF>[HeroClick]</color> → cell.IsEnemy, delegate EnemyInstance");
@@ -530,33 +567,47 @@ public class HeroController : MonoBehaviour
         hs?.TryTransition(HeroPhase.Revealing, "ApproachAndReveal start");
 
         _pf.BuildBlockedCache();
-        var launchPad = _pf.FindBestLaunchPad(start, target, gm);
 
-        if (!launchPad.HasValue)
+        // ── Voyage-révélation « n'importe où » = CHEAT dev (ÉPÉE uniquement). ──
+        // Jeu réel (cheat OFF) : pas de marche automatique vers un launch pad lointain ;
+        // l'épée ne révèle que ce qui est à portée de saut + adjacent depuis la position
+        // ACTUELLE (distToTarget calculé ci-dessous sans déplacement). Arc/javelot ne
+        // passent jamais ici (bloqués au clic), mais on garde la garde explicite.
+        bool rangedEquipped = HeroCombat.Instance != null && HeroCombat.Instance.IsRangedEquipped;
+        bool cheatTravel = !rangedEquipped
+                           && GameModeConfig.Instance != null
+                           && GameModeConfig.Instance.CheatSwordRevealAnywhere;
+
+        if (cheatTravel)
         {
-            EventBus.Publish(new OnNotification
+            var launchPad = _pf.FindBestLaunchPad(start, target, gm);
+
+            if (!launchPad.HasValue)
             {
-                Message = "Inaccessible depuis ici !",
-                Type = NotificationType.Warning
-            });
-            hs?.TryTransition(HeroPhase.Idle, "ApproachAndReveal fin (inaccessible)");
-            yield break;
+                EventBus.Publish(new OnNotification
+                {
+                    Message = "Inaccessible depuis ici !",
+                    Type = NotificationType.Warning
+                });
+                hs?.TryTransition(HeroPhase.Idle, "ApproachAndReveal fin (inaccessible)");
+                yield break;
+            }
+
+            var lp = launchPad.Value;
+
+            _suppressActionComplete = true;
+
+            if (lp != start)
+            {
+                var path = _pf.RunAStar(start, lp, gm, _gridPos);
+                if (path != null && path.Count > 0)
+                    yield return StartCoroutine(MoveAlongSegments(BuildSegments(start, path)));
+            }
+
+            _suppressActionComplete = false;
+
+            yield return WaitCache.Get(0.06f);
         }
-
-        var lp = launchPad.Value;
-
-        _suppressActionComplete = true;
-
-        if (lp != start)
-        {
-            var path = _pf.RunAStar(start, lp, gm, _gridPos);
-            if (path != null && path.Count > 0)
-                yield return StartCoroutine(MoveAlongSegments(BuildSegments(start, path)));
-        }
-
-        _suppressActionComplete = false;
-
-        yield return WaitCache.Get(0.06f);
 
         int distToTarget = Mathf.Max(
             Mathf.Abs(target.x - _gridPos.x),
@@ -576,6 +627,12 @@ public class HeroController : MonoBehaviour
             {
                 SetIdleSprite();
                 hs?.TryTransition(HeroPhase.Idle, "ApproachAndReveal fin (ennemi revele)");
+                // Reveler un ennemi EST une action de tour : on publie OnHeroActionComplete
+                // pour que, si le combat est deja actif, le tour ennemi se declenche et que
+                // l ennemi revele rejoigne la reaction (sinon il restait sans reagir). Hors
+                // combat, OnHeroActionDone est bloque par le garde _pendingActivation (DAC).
+                if (TurnManager.Instance != null)
+                    EventBus.Publish(new OnHeroActionComplete());
                 yield break;
             }
 

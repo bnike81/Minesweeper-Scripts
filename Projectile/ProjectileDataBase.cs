@@ -32,6 +32,8 @@ public enum ProjectileType
 {
     Arrow,       // Fleche standard
     HeroArrow,   // Fleche du heros (futur)
+    Javelin,     // Javeline lancee (goblin lance ; heros plus tard)
+    HeroJavelin, // Javeline du heros (futur)
     Grenade,     // Grenade (futur)
     MagicBolt,   // Sort (futur)
 }

@@ -1,7 +1,7 @@
-using UnityEngine;
+ï»¿using UnityEngine;
 
 /// <summary>
-/// StaminaManager — Gestion de l endurance du heros.
+/// StaminaManager ï¿½ Gestion de l endurance du heros.
 ///
 /// REGLES :
 ///   - Premier deplacement du tour = gratuit (pas de cout).
@@ -80,12 +80,22 @@ public class StaminaManager : MonoBehaviour
     {
         EventBus.Subscribe<OnEnemyTurnComplete>(OnEnemyTurnDone);
         EventBus.Subscribe<OnTurnStateChanged>(OnTurnChanged);
+        EventBus.Subscribe<OnRunStarted>(OnRunStarted);
     }
 
     private void OnDisable()
     {
         EventBus.Unsubscribe<OnEnemyTurnComplete>(OnEnemyTurnDone);
         EventBus.Unsubscribe<OnTurnStateChanged>(OnTurnChanged);
+        EventBus.Unsubscribe<OnRunStarted>(OnRunStarted);
+    }
+
+    // Nouveau run : endurance pleine (en arene a chaque changement de stage/config,
+    // et en aventure au debut d un run sans avoir a recharger la scene).
+    private void OnRunStarted(OnRunStarted e)
+    {
+        _current = _maxStamina;
+        _stepsThisTurn = 0;
     }
 
     // =========================================================================
