@@ -38,8 +38,9 @@ public class ArenaConfig : ScriptableObject
     public Color floorColor = new Color(0.82f, 0.74f, 0.58f);
     public bool centerGridOnZero = true;
 
-    [Header("Héros")]
-    public Vector2Int heroStartPos = new Vector2Int(5, 1);
+    // Note : le depart du heros n est plus dans l ArenaConfig. Il est decide par
+    // CombatArena (champ heroStartPos), qui recale automatiquement le heros sur une
+    // case de sol marchable. Idem cote stage : un StageConfig ne contient que du terrain.
 
     [Header("Ennemis")]
     public List<EnemySpawnEntry> enemies = new List<EnemySpawnEntry>();
@@ -54,9 +55,6 @@ public class ArenaConfig : ScriptableObject
     /// <summary>Validation debug : verifie que les positions sont dans la grille.</summary>
     private void OnValidate()
     {
-        // Clamp hero position
-        heroStartPos.x = Mathf.Clamp(heroStartPos.x, 0, Mathf.Max(0, gridWidth - 1));
-        heroStartPos.y = Mathf.Clamp(heroStartPos.y, 0, Mathf.Max(0, gridHeight - 1));
 
         // Clamp enemy positions
         if (enemies != null)

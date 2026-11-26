@@ -2,48 +2,46 @@
 using System.Text;
 using UnityEngine;
 
-/// <summary>Une case peinte d un stage.</summary>
+/// <summary>Une case d un stage (terrain seul en v1 ; content reserve a l editeur).</summary>
 [System.Serializable]
 public struct StageCell
 {
     public BiomeType biome;       // Forest, Beach, Cave
     public TerrainType terrain;   // Sol, Eau, Montagne, MurGrotte
     public bool hidden;           // true = arbre / palmier / fog de grotte
-    public CellContent content;   // Empty, ennemi ou piege
+    public CellContent content;   // toujours Empty en v1 (les ennemis viennent de l ArenaConfig)
+    public bool locked;           // Verrouillage : jamais révélé + infranchissable (déplacement et saut),
+                                  //                garde son visuel de biome/élément peint
 }
 
 /// <summary>
-/// StageConfig — un stage de combat peint case par case.
+/// StageConfig — un stage de combat : UNIQUEMENT le decor (terrain + biome).
 ///
-/// Chantier Stage Arena, etape 1. Remplace ArenaConfig pour tout ce qui est
-/// terrain. Une ArenaConfig (liste d ennemis) peut toujours etre appliquee
-/// par-dessus un stage avec les touches 1 a 9.
-///
-/// REGLE CENTRALE : la visibilite d un ennemi decoule de sa case.
-///   case cachee  + ennemi → ennemi invisible, apparait a la revelation
-///   case revelee + ennemi → ennemi visible des le depart
+/// Le heros et les ennemis ne sont PAS dans le stage : ils viennent de
+/// l ArenaConfig posee par-dessus (touches 1-9). Un ennemi de la config devient
+/// cache s il tombe sur un arbre (case cachee) du stage, visible s il tombe sur
+/// une case ouverte. Le heros est place par CombatArena sur une case de sol.
 ///
 /// DEUX FACONS DE REMPLIR UN STAGE :
-///   1. L editeur de stage (etape 4, a venir).
-///   2. Le texte ASCII ci-dessous, puis menu ⋮ de l Inspector →
-///      "Importer le texte ASCII".
+///   1. Le texte ASCII ci-dessous (importe automatiquement au chargement).
+///   2. L editeur de stage (etape 4, a venir) — il decochera useAsciiAsSource.
 ///
 /// LEGENDE ASCII (la premiere ligne du texte = le HAUT de la grille) :
-///   .   sol revele (plaine)
-///   T   case cachee vide (arbre, palmier ou fog selon le biome). '?' accepte aussi.
-///   ~   eau            #   mur de grotte            ^   montagne
-///   @   depart du heros (un seul)
-///   lettre minuscule = visible, MAJUSCULE = cache sous un arbre :
-///     w loup        b ours           m mercenaire     s bandit epee
-///     a archer      c crabe          x araignee       v chauve-souris
-///     l gobelin lance   g gobelin masse   z boss      p piege
+///   .   sol revele        (plaine / sable / sol de grotte selon le biome)
+///   T   case cachee       (arbre, palmier ou fog selon le biome). '?' accepte aussi.
+///   ~   eau               (infranchissable, non revelable)
+///   #   mur de grotte     (infranchissable, non sautable)
+///   ^   montagne          (infranchissable, non sautable)
+///
+/// Le biome (Default Biome) decide si un 'T' est un chene, un palmier ou du fog,
+/// et la teinte des paves provisoires.
 /// </summary>
 [CreateAssetMenu(menuName = "Arena/Stage Config", fileName = "StageConfig")]
 public class StageConfig : ScriptableObject
 {
     public const int MinSize = 5;
     public const int MaxSize = 30;
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2; // v2 : terrain seul (plus de heros ni d ennemis)
 
     [Header("Metadata")]
     public string displayName = "Stage sans nom";
@@ -55,15 +53,29 @@ public class StageConfig : ScriptableObject
     public int width = 10;
     [Tooltip("Hauteur en cases.")]
     public int height = 10;
-    [Tooltip("Biome des nouvelles cases et de l import ASCII.")]
+    [Tooltip("Biome des cases : Forest (chenes), Beach (palmiers), Cave (fog). " +
+             "Donne aussi la teinte des paves provisoires.")]
     public BiomeType defaultBiome = BiomeType.Forest;
 
-    [Header("Heros")]
-    public Vector2Int heroStart = new Vector2Int(5, 1);
-
     [Header("Import / export texte (voir la legende en tete du script)")]
+    [Tooltip("Quand coche, le texte ci-dessous est la SOURCE : il est (re)importe " +
+             "automatiquement au chargement du stage, sans menu contextuel. " +
+             "L editeur de stage (etape 4) le decochera pour peindre les cases directement.")]
+    public bool useAsciiAsSource = true;
     [TextArea(6, 32)]
     public string asciiSource = "";
+
+    // --- Montagnes tamponnées (étape 8) --------------------------------------
+    /// <summary>Un MountainConfig tamponné sur le stage : la composition + son ancre.</summary>
+    [System.Serializable]
+    public struct StampedMountain
+    {
+        public MountainConfig config;
+        public Vector2Int anchor; // case de la grille stage où est posé le coin (0,0) de l atelier
+    }
+
+    [Header("Montagnes tamponnées (depuis l atelier Montagnes)")]
+    public List<StampedMountain> mountains = new List<StampedMountain>();
 
     [SerializeField, HideInInspector] private int _version = CurrentVersion;
 
@@ -101,8 +113,6 @@ public class StageConfig : ScriptableObject
         width = Mathf.Clamp(newWidth, MinSize, MaxSize);
         height = Mathf.Clamp(newHeight, MinSize, MaxSize);
         EnsureCells();
-        heroStart.x = Mathf.Clamp(heroStart.x, 0, width - 1);
-        heroStart.y = Mathf.Clamp(heroStart.y, 0, height - 1);
     }
 
     /// <summary>
@@ -153,104 +163,56 @@ public class StageConfig : ScriptableObject
     private void OnValidate()
     {
         EnsureCells();
-        heroStart.x = Mathf.Clamp(heroStart.x, 0, width - 1);
-        heroStart.y = Mathf.Clamp(heroStart.y, 0, height - 1);
     }
 
     // =========================================================================
-    // Validation — partagee par le runtime (CombatArena) et le futur editeur
+    // Statistiques (pour la validation et les logs)
     // =========================================================================
 
+    /// <summary>Classeur generique d un CellContent — utilise par ArenaGrid/CombatArena.</summary>
     public static bool IsEnemyContent(CellContent c)
     {
         int v = (int)c;
         return (v >= 10 && v < 20) || c == CellContent.Enemy_Boss;
     }
 
-    public static bool IsSupportedContent(CellContent c)
-        => c == CellContent.Empty || c == CellContent.Number
-        || c == CellContent.Trap || IsEnemyContent(c);
-
-    public int CountEnemies()
+    public void CountTerrain(out int hidden, out int obstacles, out int revealedGround)
     {
         EnsureCells();
-        int n = 0;
+        hidden = 0; obstacles = 0; revealedGround = 0;
         for (int i = 0; i < _cells.Length; i++)
-            if (!TerrainRules.IsObstacle(_cells[i].terrain) && IsEnemyContent(_cells[i].content)) n++;
-        return n;
+        {
+            if (TerrainRules.IsObstacle(_cells[i].terrain)) { obstacles++; continue; }
+            if (_cells[i].hidden) hidden++;
+            else revealedGround++;
+        }
     }
 
+    // =========================================================================
+    // Validation — terrain seul (plus de heros ni d ennemis dans le stage)
+    // =========================================================================
+
     /// <summary>
-    /// Verifie le stage. errors = le stage ne peut pas etre charge.
-    /// warnings = charge quand meme, avec correction automatique.
+    /// Verifie le decor. errors = le stage ne peut pas etre charge.
+    /// warnings = charge quand meme.
     /// </summary>
     public void Validate(List<string> errors, List<string> warnings)
     {
         EnsureCells();
 
-        if (!IsInside(heroStart.x, heroStart.y))
-        {
-            errors.Add("Depart du heros (" + heroStart.x + "," + heroStart.y + ") hors de la grille.");
-        }
-        else
-        {
-            var hc = Get(heroStart.x, heroStart.y);
-            if (TerrainRules.IsObstacle(hc.terrain))
-                errors.Add("Depart du heros sur un obstacle (" + hc.terrain + ").");
-            else if (hc.content == CellContent.Trap || IsEnemyContent(hc.content))
-                errors.Add("Depart du heros sur une case qui contient " + hc.content + ".");
-            else if (hc.hidden)
-                warnings.Add("Depart du heros sur une case cachee : elle sera revelee au chargement.");
-        }
+        int hidden, obstacles, revealedGround;
+        CountTerrain(out hidden, out obstacles, out revealedGround);
+        int walkable = width * height - obstacles;
 
-        int onObstacle = 0, unsupported = 0;
-        for (int x = 0; x < width; x++)
-            for (int y = 0; y < height; y++)
-            {
-                var c = _cells[x + y * width];
-                bool hasEntity = c.content != CellContent.Empty && c.content != CellContent.Number;
-                if (!hasEntity) continue;
-                if (TerrainRules.IsObstacle(c.terrain)) onObstacle++;
-                else if (!IsSupportedContent(c.content)) unsupported++;
-            }
-
-        if (onObstacle > 0)
-            warnings.Add(onObstacle + " contenu(s) pose(s) sur un obstacle : ignore(s).");
-        if (unsupported > 0)
-            warnings.Add(unsupported + " tresor(s) : non pris en charge en v1, ignore(s).");
-        if (CountEnemies() == 0)
-            warnings.Add("Aucun ennemi dans le stage.");
+        if (walkable == 0)
+            errors.Add("Stage entierement infranchissable : aucune case ou poser le heros.");
+        else if (revealedGround == 0)
+            warnings.Add("Aucune case de sol revelee : le heros revelera sa case de depart au chargement.");
     }
 
     // =========================================================================
-    // ASCII — import / export
+    // ASCII — import / export (terrain seul)
     // =========================================================================
-
-    private static readonly char[] _enemyLetters =
-        { 'w', 'b', 'm', 's', 'a', 'c', 'x', 'v', 'l', 'g', 'z', 'p' };
-    private static readonly CellContent[] _enemyContents =
-    {
-        CellContent.Enemy_Wolf, CellContent.Enemy_Bear, CellContent.Enemy_Mercenary,
-        CellContent.Enemy_BanditSword, CellContent.Enemy_BanditArcher, CellContent.Enemy_Crab,
-        CellContent.Enemy_Spider, CellContent.Enemy_Bat, CellContent.Enemy_GoblinLance,
-        CellContent.Enemy_GoblinMasse, CellContent.Enemy_Boss, CellContent.Trap
-    };
-
-    private static bool TryLetterToContent(char lower, out CellContent content)
-    {
-        for (int i = 0; i < _enemyLetters.Length; i++)
-            if (_enemyLetters[i] == lower) { content = _enemyContents[i]; return true; }
-        content = CellContent.Empty;
-        return false;
-    }
-
-    private static bool TryContentToLetter(CellContent content, out char lower)
-    {
-        for (int i = 0; i < _enemyContents.Length; i++)
-            if (_enemyContents[i] == content) { lower = _enemyLetters[i]; return true; }
-        lower = '.';
-        return false;
-    }
 
     /// <summary>
     /// Remplit le stage depuis un texte ASCII (voir la legende en tete de fichier).
@@ -278,8 +240,6 @@ public class StageConfig : ScriptableObject
         }
 
         var parsed = new StageCell[w * h];
-        var hero = new Vector2Int(-1, -1);
-        int heroCount = 0;
 
         for (int r = 0; r < h; r++)
         {
@@ -302,39 +262,25 @@ public class StageConfig : ScriptableObject
                 };
 
                 if (ch == '.') { }
-                else if (ch == 'T' || ch == '?') cell.hidden = true;
+                else if (ch == 'T' || ch == 't' || ch == '?') cell.hidden = true;
                 else if (ch == '~') cell.terrain = TerrainType.Eau;
                 else if (ch == '#') cell.terrain = TerrainType.MurGrotte;
                 else if (ch == '^') cell.terrain = TerrainType.Montagne;
-                else if (ch == '@') { hero = new Vector2Int(x, y); heroCount++; }
                 else
                 {
-                    char lower = char.ToLowerInvariant(ch);
-                    CellContent content;
-                    if (!TryLetterToContent(lower, out content))
-                    {
-                        error = "Ligne " + (r + 1) + ", colonne " + (x + 1)
-                              + " : caractere '" + ch + "' inconnu.";
-                        return false;
-                    }
-                    cell.content = content;
-                    cell.hidden = ch != lower; // MAJUSCULE = cache
+                    error = "Ligne " + (r + 1) + ", colonne " + (x + 1)
+                          + " : caractere '" + ch + "' inconnu. "
+                          + "Legende : . T ~ # ^";
+                    return false;
                 }
 
                 parsed[x + y * w] = cell;
             }
         }
 
-        if (heroCount != 1)
-        {
-            error = "Il faut exactement un '@' (depart du heros), trouve " + heroCount + ".";
-            return false;
-        }
-
         width = w;
         height = h;
         defaultBiome = biome;
-        heroStart = hero;
         _cells = parsed;
         _cellsWidth = w;
         _cellsHeight = h;
@@ -353,14 +299,10 @@ public class StageConfig : ScriptableObject
             {
                 var c = _cells[x + y * width];
                 char ch;
-                char letter;
-                if (x == heroStart.x && y == heroStart.y) ch = '@';
-                else if (c.terrain == TerrainType.Eau) ch = '~';
+                if (c.terrain == TerrainType.Eau) ch = '~';
                 else if (c.terrain == TerrainType.MurGrotte) ch = '#';
                 else if (c.terrain == TerrainType.Montagne) ch = '^';
-                else if (TryContentToLetter(c.content, out letter))
-                    ch = c.hidden ? char.ToUpperInvariant(letter) : letter;
-                else if (c.hidden) ch = c.biome == BiomeType.Cave ? '?' : 'T';
+                else if (c.hidden) ch = 'T';
                 else ch = '.';
                 sb.Append(ch);
             }
@@ -378,9 +320,12 @@ public class StageConfig : ScriptableObject
             Debug.LogError("[Stage] Import ASCII refuse pour '" + displayName + "' : " + error, this);
             return;
         }
+        int hidden, obstacles, revealedGround;
+        CountTerrain(out hidden, out obstacles, out revealedGround);
         MarkDirty();
         Debug.Log("<color=#66DDFF>[Stage]</color> '" + displayName + "' importe : "
-                  + width + "x" + height + ", " + CountEnemies() + " ennemi(s).", this);
+                  + width + "x" + height + " — cachees=" + hidden
+                  + " sol=" + revealedGround + " obstacles=" + obstacles + ".", this);
     }
 
     [ContextMenu("Exporter vers le texte ASCII")]

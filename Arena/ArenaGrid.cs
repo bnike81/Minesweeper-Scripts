@@ -27,8 +27,15 @@ public class ArenaGrid : MonoBehaviour, IGridContext
     [Header("Debug — lecture seule")]
     [SerializeField] private int _width;
     [SerializeField] private int _height;
-    [SerializeField] private float _cellStep = 1.05f;
-    [SerializeField] private Vector2 _worldOffset; // decalage monde pour centrer la grille
+    // Taille et espacement des cases, repris de la grille d aventure (GridManager)
+    // pour que le positionnement soit IDENTIQUE entre arène et aventure.
+    [SerializeField] private float _cellSize = 1f;
+    [SerializeField] private float _cellSpacing = 0f;
+    // Décalage monde pour centrer la petite grille d arène à l écran. C est une
+    // translation ENTIÈRE en pixels sur le même lattice que l aventure : le
+    // positionnement reste pixel-perfect et aligné sur la grille d aventure (une
+    // transition arène↔aventure se fait sans changement). Zéro en aventure.
+    [SerializeField] private Vector2 _worldOffset;
     [SerializeField] private bool _isStage;
 
     private Cell[,] _grid;
@@ -63,20 +70,6 @@ public class ArenaGrid : MonoBehaviour, IGridContext
     }
 
     // =========================================================================
-    // Pas de grille
-    // =========================================================================
-
-    /// <summary>
-    /// Arrondit le pas au pixel (16 px par unité), comme GridManager.GridToWorld.
-    /// Exemple : 1.05 → 17 px → 1.0625. Indispensable pour que les sprites de
-    /// plusieurs cases (côte, montagne) s alignent comme dans l aventure.
-    /// </summary>
-    public static float SnapStep(float step)
-    {
-        return Mathf.RoundToInt(step * 16f) / 16f;
-    }
-
-    // =========================================================================
     // Construction — arène plate (comportement d origine)
     // =========================================================================
 
@@ -84,12 +77,16 @@ public class ArenaGrid : MonoBehaviour, IGridContext
     /// Construit la grille de l arène avec les dimensions voulues.
     /// Toutes les cases sont créées en état Revealed, Content = Empty.
     /// Les ennemis sont ajoutés ensuite via MarkEnemyAt().
+    ///
+    /// cellSize/cellSpacing : repris de la grille d aventure pour un positionnement
+    /// identique (origine (0,0), pas arrondi au pixel — voir GridGeometry).
     /// </summary>
-    public void Build(int width, int height, float cellStep = 1.05f, Vector2 worldOffset = default)
+    public void Build(int width, int height, float cellSize, float cellSpacing, Vector2 worldOffset = default)
     {
         _width = width;
         _height = height;
-        _cellStep = cellStep;
+        _cellSize = cellSize;
+        _cellSpacing = cellSpacing;
         _worldOffset = worldOffset;
         _isStage = false;
         _grid = new Cell[width, height];
@@ -106,7 +103,8 @@ public class ArenaGrid : MonoBehaviour, IGridContext
         }
 
         IsBuilt = true;
-        Debug.Log($"<color=#00AAFF>[ArenaGrid]</color> Built {width}×{height} cellStep={cellStep}");
+        Debug.Log($"<color=#00AAFF>[ArenaGrid]</color> Built {width}×{height} " +
+                  $"cellSize={cellSize} spacing={cellSpacing} pas={CellStep}");
     }
 
     // =========================================================================
@@ -117,19 +115,23 @@ public class ArenaGrid : MonoBehaviour, IGridContext
     /// Construit la grille depuis un StageConfig.
     /// L appelant doit avoir vérifié le stage avec StageConfig.Validate.
     /// </summary>
-    public void BuildFromStage(StageConfig stage, float cellStep, Vector2 worldOffset = default)
+    public void BuildFromStage(StageConfig stage, float cellSize, float cellSpacing, Vector2 worldOffset = default)
     {
         stage.EnsureCells();
 
         _width = stage.width;
         _height = stage.height;
-        _cellStep = cellStep;
+        _cellSize = cellSize;
+        _cellSpacing = cellSpacing;
         _worldOffset = worldOffset;
         _isStage = true;
         _grid = new Cell[_width, _height];
 
-        int hiddenCount = 0, obstacleCount = 0, enemyCount = 0, hiddenEnemyCount = 0, trapCount = 0;
+        int hiddenCount = 0, obstacleCount = 0;
 
+        // Un stage ne contient QUE du terrain (sol, arbres, eau, murs, montagnes).
+        // Le heros et les ennemis sont poses ensuite par CombatArena a partir de
+        // l ArenaConfig : le contenu des cases demarre donc toujours a Empty.
         for (int x = 0; x < _width; x++)
         {
             for (int y = 0; y < _height; y++)
@@ -138,50 +140,58 @@ public class ArenaGrid : MonoBehaviour, IGridContext
                 var biome = sc.biome == BiomeType.None ? stage.defaultBiome : sc.biome;
                 var cell = new Cell(x, y, biome);
                 TerrainRules.Apply(cell, sc.terrain);
+                cell.Content = CellContent.Empty;
 
-                if (cell.IsObstacle)
+                if (sc.locked)
                 {
-                    // Obstacle : jamais de contenu. La case est marquée révélée pour que
-                    // HeroController.MoveToAndAttack l écarte de ses cases d approche
-                    // (il n écarte que les cases bloquées ET révélées).
-                    cell.Content = CellContent.Empty;
+                    // Verrouillage : la case garde son biome/visuel (arbre forêt,
+                    // roche cachée de grotte, palmier…) mais reste CACHÉE (jamais
+                    // révélée par la cascade, car réservée) et INFRANCHISSABLE —
+                    // déplacement comme saut (IsObstacle).
+                    cell.IsMountainReserved = true;
+                    cell.IsMountainPlateau = true;
+                    obstacleCount++;
+                }
+                else if (cell.IsObstacle)
+                {
+                    // Obstacle : marque révélé pour que HeroController.MoveToAndAttack
+                    // l écarte de ses cases d approche (il n écarte que les cases
+                    // bloquées ET révélées).
                     cell.ForceReveal();
                     obstacleCount++;
                 }
-                else
-                {
-                    bool supported = sc.content == CellContent.Trap
-                                  || StageConfig.IsEnemyContent(sc.content);
-                    cell.Content = supported ? sc.content : CellContent.Empty;
-
-                    if (sc.hidden) hiddenCount++;
-                    else cell.ForceReveal();
-
-                    if (StageConfig.IsEnemyContent(cell.Content))
-                    {
-                        enemyCount++;
-                        if (sc.hidden) hiddenEnemyCount++;
-                    }
-                    else if (cell.Content == CellContent.Trap) trapCount++;
-                }
+                else if (sc.hidden) hiddenCount++;
+                else cell.ForceReveal();
 
                 _grid[x, y] = cell;
             }
         }
 
-        // La case de départ du héros doit être révélée (Validate l a signalé en avertissement).
-        if (IsInBounds(stage.heroStart.x, stage.heroStart.y))
+        // Montagnes tamponnées : l empreinte des pièces marque les cases en obstacle
+        // Montagne (révélées, infranchissables). Hors grille = ignoré (visuel seul).
+        if (stage.mountains != null)
         {
-            var heroCell = _grid[stage.heroStart.x, stage.heroStart.y];
-            if (!heroCell.IsRevealed) { heroCell.ForceReveal(); hiddenCount--; }
+            foreach (var m in stage.mountains)
+            {
+                if (m.config == null) continue;
+                foreach (var fp in m.config.Footprint())
+                {
+                    int gx = m.anchor.x + fp.Item1, gy = m.anchor.y + fp.Item2;
+                    if (gx < 0 || gy < 0 || gx >= _width || gy >= _height) continue;
+                    var cell = _grid[gx, gy];
+                    TerrainRules.Apply(cell, TerrainType.Montagne);
+                    cell.Content = CellContent.Empty;
+                    cell.ForceReveal();
+                    obstacleCount++;
+                }
+            }
         }
 
         MinesweeperLogic.ComputeAllAdjacencies(_grid, _width, _height);
 
         IsBuilt = true;
         Debug.Log($"<color=#00AAFF>[ArenaGrid]</color> Stage '{stage.displayName}' {_width}×{_height} " +
-                  $"pas={_cellStep} — cachées={hiddenCount} obstacles={obstacleCount} " +
-                  $"ennemis={enemyCount} (dont cachés={hiddenEnemyCount}) pièges={trapCount}");
+                  $"pas={CellStep} — cachées={hiddenCount} obstacles={obstacleCount}");
     }
 
     // =========================================================================
@@ -283,6 +293,24 @@ public class ArenaGrid : MonoBehaviour, IGridContext
         if (changed) RecomputeNumbers(); // chiffres : mode stage uniquement
     }
 
+    /// <summary>
+    /// True s il reste au moins un ennemi (ou boss) posé sur une case encore
+    /// cachée. Utilisé par l auto-combat : tant que c est vrai, le héros continue
+    /// de révéler la forêt pour débusquer les ennemis qu il ne voit pas encore.
+    /// </summary>
+    public bool HasHiddenEnemies()
+    {
+        if (_grid == null) return false;
+        for (int x = 0; x < _width; x++)
+            for (int y = 0; y < _height; y++)
+            {
+                var c = _grid[x, y];
+                if (c == null || c.IsRevealed) continue;
+                if (c.IsEnemy || c.IsBoss) return true;
+            }
+        return false;
+    }
+
     // Signature des ennemis vivants (positions + types) vue au dernier Update.
     private int _enemySignature;
 
@@ -320,9 +348,9 @@ public class ArenaGrid : MonoBehaviour, IGridContext
 
     public int Width => _width;
     public int Height => _height;
-    public float CellStep => _cellStep;
-    public float CellSpacing => 0.05f;
-    public float CellSize => 1f;
+    public float CellStep => GridGeometry.Step(_cellSize, _cellSpacing);
+    public float CellSpacing => _cellSpacing;
+    public float CellSize => _cellSize;
 
     public Cell GetCell(int x, int y) => IsInBounds(x, y) ? _grid[x, y] : null;
 
@@ -397,15 +425,38 @@ public class ArenaGrid : MonoBehaviour, IGridContext
         return revealed.Count > 0 ? RevealResult.Empty : RevealResult.Number;
     }
 
+    /// <summary>
+    /// Révèle UNE seule case, sans cascade FloodFill. Utilisé au montage de
+    /// l arène pour poser le héros sur une case cachée (un arbre) qui devient une
+    /// seule case révélée, sans ouvrir toute la forêt connectée. En jeu, la
+    /// révélation normale (RevealCell, avec cascade) reste utilisée pour les clics.
+    ///
+    /// Ne fait rien sur une case hors grille, déjà révélée, ou un obstacle. La
+    /// case du héros n étant jamais un ennemi, aucun ennemi n apparaît ici.
+    /// </summary>
+    public void RevealSingle(int x, int y)
+    {
+        if (!IsInBounds(x, y)) return;
+        var cell = _grid[x, y];
+        if (cell == null || cell.IsRevealed || cell.IsObstacle) return;
+
+        cell.Reveal();
+        Debug.Log($"<color=#00AAFF>[ArenaGrid]</color> Révélation simple ({x},{y}) (placement héros)");
+        EventBus.Publish(new OnCellsRevealed { Cells = new List<Cell> { cell } });
+    }
+
     public Vector3 GridToWorld(int gx, int gy, float z = 0f)
     {
-        return new Vector3(gx * _cellStep + _worldOffset.x, gy * _cellStep + _worldOffset.y, z);
+        var p = GridGeometry.CellToWorld(gx, gy, _cellSize, _cellSpacing, z);
+        p.x += _worldOffset.x;
+        p.y += _worldOffset.y;
+        return p;
     }
 
     public Vector2Int WorldToGrid(Vector3 worldPos)
     {
-        return new Vector2Int(
-            Mathf.RoundToInt((worldPos.x - _worldOffset.x) / _cellStep),
-            Mathf.RoundToInt((worldPos.y - _worldOffset.y) / _cellStep));
+        worldPos.x -= _worldOffset.x;
+        worldPos.y -= _worldOffset.y;
+        return GridGeometry.WorldToCell(worldPos, _cellSize, _cellSpacing);
     }
 }

@@ -137,6 +137,20 @@ public class BeachCellView : CellViewBase, ITreeLayer
     {
         if (_enemyInstance != null) return;
 
+        // Anti-doublon : ne pas créer d ennemi si un ennemi vivant occupe déjà
+        // cette case. En arène, SyncEnemyContents re-marque la case d un ennemi qui
+        // vient de s y déplacer (ou en attente de destruction lors d un changement
+        // de stage/config) puis rafraîchit les vues ; sans cette garde, ShowRevealed
+        // ferait apparaître un clone. En aventure, la garde ne change rien.
+        if (_cell != null)
+        {
+            foreach (var other in EnemyInstance.All)
+            {
+                if (other == null || other.IsDead) continue;
+                if (other.GridX == _cell.X && other.GridY == _cell.Y) return;
+            }
+        }
+
         var db = EnemyDatabase.Instance;
         var data = db?.Get(enemyType);
 

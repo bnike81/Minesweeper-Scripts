@@ -12,7 +12,9 @@ public enum TerrainType
     Sol = 0,         // marchable, revelable — plaine, sable, sol de grotte
     Eau = 1,         // obstacle — mer, cote
     Montagne = 2,    // obstacle — cases reservees par un segment de montagne
-    MurGrotte = 3    // obstacle — mur ou pilier de grotte
+    MurGrotte = 3,   // obstacle — mur ou pilier de grotte
+    Vide = 4         // obstacle INVISIBLE — trou / hors-cave : decoupe la grille,
+                     // ne s affiche pas, infranchissable, jamais revele
 }
 
 public static class TerrainRules
@@ -35,7 +37,11 @@ public static class TerrainRules
         if (cell == null) return;
         cell.Terrain = terrain;
         cell.IsCoastWater = terrain == TerrainType.Eau;
+        // Montagne, mur et vide partagent IsMountainReserved : infranchissables,
+        // jamais revelees par le flood fill. Le rendu distingue Vide (rien) de
+        // MurGrotte (sprite de mur) via cell.Terrain.
         cell.IsMountainReserved = terrain == TerrainType.Montagne
-                               || terrain == TerrainType.MurGrotte;
+                               || terrain == TerrainType.MurGrotte
+                               || terrain == TerrainType.Vide;
     }
 }

@@ -39,14 +39,34 @@ public class CombatArena : MonoBehaviour
     public float cellVisualSize = 1.0f;
     [Tooltip("Couleur de fond des cases.")]
     public Color floorColor = new Color(0.82f, 0.74f, 0.58f);
-    [Tooltip("Si vrai, decale la grille pour que son centre soit a (0,0). Sinon elle commence a (0,0).")]
+    [Tooltip("Centre la grille d arène à l écran (décalage pixel-perfect sur le " +
+             "lattice de l aventure). Décoché : grille à l origine (0,0).")]
     public bool centerGridOnZero = true;
 
     [Header("Caméra")]
-    [Tooltip("Si vrai, positionne la Main Camera pour englober toute la grille.")]
+    [Tooltip("Si vrai, centre la Main Camera sur la grille (sans jamais zoomer).")]
     public bool autoPositionCamera = true;
-    [Tooltip("Marge autour de la grille (en cases).")]
+    [Tooltip("Marge à respecter au-dessus et en dessous de la grille (en cases). " +
+             "Si la grille tient dans cette marge → pas de scroll. Sinon → scroll " +
+             "vertical, borné par cette marge (on ne défile jamais au-delà).")]
     public float cameraMargin = 1.5f;
+    [Tooltip("Nombre de rangées (cases) visibles à l écran — taille de vue FIXE, " +
+             "AUCUN zoom : les cases gardent toujours la même taille. Une grille plus " +
+             "haute que ça défile à la molette. Règle-le pour coller à l aventure " +
+             "(ex. 13). Si laissé à 0, 13 est utilisé par défaut.")]
+    public float cameraVisibleRows = 13f;
+    [Tooltip("Unités de monde défilées par cran de molette.")]
+    public float cameraScrollStep = 1f;
+    [Tooltip("Caméra de l arène. VIDE = Camera.main. Si plusieurs caméras existent " +
+             "(Core + arène), assigne ICI celle qui rend l arène, sinon le zoom/scroll " +
+             "agit sur la mauvaise caméra (les cases ne changent pas quand tu règles " +
+             "Camera Visible Rows).")]
+    public Camera arenaCamera;
+
+    // Scroll vertical (grille plus haute que l écran)
+    private bool _camScrollEnabled;
+    private float _camScrollMin, _camScrollMax;
+    private Camera _cam;
 
     [Header("Héros")]
     [Tooltip("Position initiale du héros dans la grille (x, y).")]
@@ -59,6 +79,48 @@ public class CombatArena : MonoBehaviour
     public ArenaGrid arenaGrid;
     public ArenaEnemyPlacer enemyPlacer;
     public Transform cellsParent;    // Parent GO pour les ArenaCellView instances
+
+    [Header("Visuels de biome (étape 3 — vraies vues forêt/plage)")]
+    [Tooltip("Base de biomes (prefabs forêt/plage, sprites d arbres et de sol). " +
+             "Si vide, lue automatiquement depuis GridManager.BiomeDatabaseAsset.")]
+    public BiomeDatabase biomeDatabase;
+
+    [Header("Côte (étape 6 — habillage de l eau peinte)")]
+    [Tooltip("Jeu de sprites de côte. À assigner ici : il est dans la scène MainGrid " +
+             "(non chargée en arène), donc on ne peut pas le lire automatiquement. " +
+             "Vide = l eau reste une case vide.")]
+    public CoastSpriteSet coastSpriteSet;
+    [Tooltip("Calque de tri des tuiles d eau (sous les arbres/ennemis).")]
+    public string coastSortingLayer = "Grid";
+    [Tooltip("Ordre de tri des tuiles d eau dans leur calque.")]
+    public int coastSortingOrder = 1;
+    [Tooltip("Durée d une frame d animation des vagues (6 frames).")]
+    [Range(0.1f, 5f)] public float coastFrameDuration = 0.8f;
+
+    [Header("Grotte (étape 7 — murs autotilés + sol de grotte)")]
+    [Tooltip("Jeu de sprites de grotte (murs, roche cachée, sol, chiffres). À assigner " +
+             "ici : il est dans la scène MainGrid, non chargée en arène. Vide = les cases " +
+             "de grotte retombent sur un pavé de secours.")]
+    public CaveSpriteSet caveSpriteSet;
+
+    [Header("Montagne (étape 8 — pièces de l aventure tamponnées)")]
+    [Tooltip("Jeu de sprites de montagne (MountainSpriteSet : angles, bordures, " +
+             "faces, virages, tops). À assigner ici comme la côte et la grotte. " +
+             "Vide = les montagnes tamponnées ne s affichent pas (les cases restent " +
+             "des obstacles).")]
+    public MountainSpriteSet mountainSpriteSet;
+    [Tooltip("Calque de tri des pièces de montagne.")]
+    public string mountainSortingLayer = "Grid";
+    [Tooltip("Ordre de tri de base (les cases basses passent devant).")]
+    public int mountainSortingOrder = 3;
+
+    [Header("Fog (étape 9 — brouillard par biome)")]
+    [Tooltip("Réglages du brouillard de l arène. Surface = identique à FogOfWar " +
+             "(maingrid), Underground = identique à UndergroundFog : un réglage se " +
+             "transfère tel quel. enableFog = interrupteur maître ; enableSurfaceFog " +
+             "et enableUndergroundFog = par biome. Le composant ArenaFog est géré " +
+             "automatiquement (ajouté au runtime) ; ne rien régler dessus.")]
+    public ArenaFog.Settings fogSettings = new ArenaFog.Settings();
 
     [Header("Config externe (optionnel — si assignée, override les champs ci-dessus)")]
     [Tooltip("ScriptableObject ArenaConfig. Si assigné, ses valeurs écrasent " +
@@ -78,12 +140,6 @@ public class CombatArena : MonoBehaviour
     public StageConfig activeStage;
     [Tooltip("Palette de stages : le n°1 se charge avec F1, le n°2 avec F2, etc. F10 = arène plate.")]
     public StagePalette stagePalette;
-    [Tooltip("Arrondit le pas de grille au pixel comme dans l aventure (1.05 → 1.0625). " +
-             "À laisser coché pour que les sprites de côte et de montagne s alignent.")]
-    public bool stagePixelSnap = true;
-    [Tooltip("Place la case (0,0) du stage à l origine du monde, comme dans l aventure. " +
-             "La caméra se centre toute seule.")]
-    public bool stageOriginAtZero = true;
 
     [System.Serializable]
     public class EnemySpawnEntry
@@ -96,11 +152,21 @@ public class CombatArena : MonoBehaviour
     private readonly List<GameObject> _spawnedCells = new List<GameObject>();
     private readonly List<EnemyInstance> _spawnedEnemies = new List<EnemyInstance>();
 
-    // Offset de la grille en monde (calculé si centerGridOnZero=true)
-    private Vector2 _gridOffset;
+    // Origine de la grille : toujours (0,0), comme l aventure. En arène c est la
+    // CAMÉRA qu on centre (PositionCamera), pas la grille. Conservé pour le calcul
+    // de cadrage de la caméra.
+    private Vector2 _gridOffset = Vector2.zero;
 
     // Vues et ennemis du stage en cours (mode stage uniquement)
-    private StageRuntime _stageRuntime;
+    private StageVisuals _stageVisuals;
+    private ArenaFog _arenaFog;
+
+    // Index courant pour le défilement « suivant » (touches . et ,). Permet de
+    // parcourir TOUTE la palette / toute la liste de configs, au-delà des 9 touches
+    // directes. Synchronisé quand on charge par F1-F9 / 1-9 (ces touches restent
+    // les favoris d accès direct).
+    private int _stageCycleIdx = -1;
+    private int _configCycleIdx = -1;
 
     private static readonly Key[] _stageKeys =
     {
@@ -123,15 +189,19 @@ public class CombatArena : MonoBehaviour
 
     /// <summary>
     /// Switch runtime via touches clavier.
-    ///   F1-F9 : charger le stage stagePalette.stages[index-1]
+    ///   F1-F9 : charger le stage stagePalette.stages[index-1] (favoris directs)
     ///   F10   : quitter le mode stage (arène plate)
-    ///   1-9   : charger la config availableConfigs[index-1]
+    ///   .     : stage SUIVANT — défile toute la palette (au-delà des 9 touches)
+    ///   1-9   : charger la config availableConfigs[index-1] (favoris directs)
     ///           (en mode stage : ses ennemis remplacent ceux du stage)
+    ///   ,     : config SUIVANTE — défile toute la liste availableConfigs
     ///   0     : arène plate → champs locaux ; mode stage → ennemis peints du stage
     ///   R     : reset avec le stage / la config actifs
     /// </summary>
     private void Update()
     {
+        HandleCameraScroll();
+
         var kb = Keyboard.current;
         if (kb == null) return;
 
@@ -143,6 +213,7 @@ public class CombatArena : MonoBehaviour
             var stage = stagePalette != null ? stagePalette.Get(i) : null;
             if (stage != null)
             {
+                _stageCycleIdx = i; // le défilement « . » repartira d ici
                 Debug.Log($"<color=#FFDD44>[CombatArena]</color> Switch → stage F{i + 1} '{stage.displayName}'");
                 SwitchStage(stage);
             }
@@ -165,6 +236,13 @@ public class CombatArena : MonoBehaviour
             return;
         }
 
+        // Touche . → stage SUIVANT (défile toute la palette)
+        if (kb[Key.Period].wasPressedThisFrame)
+        {
+            CycleStage(+1);
+            return;
+        }
+
         // Touches 1-9 → config availableConfigs[0..8]
         for (int i = 0; i < 9; i++)
         {
@@ -173,6 +251,7 @@ public class CombatArena : MonoBehaviour
             {
                 if (i < availableConfigs.Count && availableConfigs[i] != null)
                 {
+                    _configCycleIdx = i; // le défilement « , » repartira d ici
                     Debug.Log($"<color=#FFDD44>[CombatArena]</color> Switch → config #{i + 1} " +
                               $"'{availableConfigs[i].displayName}'");
                     SwitchConfig(availableConfigs[i]);
@@ -184,6 +263,13 @@ public class CombatArena : MonoBehaviour
                 }
                 return;
             }
+        }
+
+        // Touche , → config SUIVANTE (défile toute la liste)
+        if (kb[Key.Comma].wasPressedThisFrame)
+        {
+            CycleConfig(+1);
+            return;
         }
 
         // Touche 0 → repasser aux champs locaux
@@ -206,6 +292,65 @@ public class CombatArena : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Charge le stage suivant (dir=+1) de la palette, en défilant TOUTE la liste
+    /// (au-delà des 9 touches F). Reprend après le dernier stage chargé.
+    /// </summary>
+    private void CycleStage(int dir)
+    {
+        int n = (stagePalette != null && stagePalette.stages != null) ? stagePalette.stages.Count : 0;
+        if (n == 0)
+        {
+            Debug.Log("<color=#FF8800>[CombatArena]</color> Aucune palette de stages à défiler");
+            return;
+        }
+
+        for (int step = 1; step <= n; step++)
+        {
+            int idx = Mod(_stageCycleIdx + dir * step, n);
+            var stage = stagePalette.Get(idx);
+            if (stage != null)
+            {
+                _stageCycleIdx = idx;
+                Debug.Log($"<color=#FFDD44>[CombatArena]</color> Stage suivant → #{idx + 1} '{stage.displayName}'");
+                SwitchStage(stage);
+                return;
+            }
+        }
+        Debug.Log("<color=#FF8800>[CombatArena]</color> Aucun stage valide dans la palette");
+    }
+
+    /// <summary>
+    /// Charge la config suivante (dir=+1) de availableConfigs, en défilant TOUTE la
+    /// liste (au-delà des 9 touches chiffres). Reprend après la dernière config.
+    /// </summary>
+    private void CycleConfig(int dir)
+    {
+        int n = availableConfigs != null ? availableConfigs.Count : 0;
+        if (n == 0)
+        {
+            Debug.Log("<color=#FF8800>[CombatArena]</color> Aucune config à défiler");
+            return;
+        }
+
+        for (int step = 1; step <= n; step++)
+        {
+            int idx = Mod(_configCycleIdx + dir * step, n);
+            var cfg = availableConfigs[idx];
+            if (cfg != null)
+            {
+                _configCycleIdx = idx;
+                Debug.Log($"<color=#FFDD44>[CombatArena]</color> Config suivante → #{idx + 1} '{cfg.displayName}'");
+                SwitchConfig(cfg);
+                return;
+            }
+        }
+        Debug.Log("<color=#FF8800>[CombatArena]</color> Aucune config valide dans la liste");
+    }
+
+    /// <summary>Modulo toujours positif (pour un index qui démarre à -1).</summary>
+    private static int Mod(int a, int n) => ((a % n) + n) % n;
+
     /// <summary>Affiche le mapping touches ↔ configs en console.</summary>
     private void LogKeyBindings()
     {
@@ -219,6 +364,8 @@ public class CombatArena : MonoBehaviour
             else
                 sb.AppendLine($"  {i + 1} → (libre)");
         }
+        int cfgCount = availableConfigs != null ? availableConfigs.Count : 0;
+        sb.AppendLine($"  , → config suivante (défile les {cfgCount} configs)");
         sb.AppendLine("  R → reset avec config active");
         for (int i = 0; i < _stageKeys.Length; i++)
         {
@@ -226,6 +373,8 @@ public class CombatArena : MonoBehaviour
             if (stage != null)
                 sb.AppendLine($"  F{i + 1} → stage '{stage.displayName}' ({stage.width}x{stage.height})");
         }
+        int stageCount = (stagePalette != null && stagePalette.stages != null) ? stagePalette.stages.Count : 0;
+        sb.AppendLine($"  . → stage suivant (défile les {stageCount} stages)");
         sb.AppendLine("  F10 → arène plate (quitter le mode stage)");
         Debug.Log(sb.ToString());
     }
@@ -246,11 +395,66 @@ public class CombatArena : MonoBehaviour
     }
 
     // =========================================================================
+    // Calibration grille — reprise de l aventure
+    // =========================================================================
+
+    /// <summary>
+    /// Taille et espacement des cases, repris de la grille d aventure (GridManager)
+    /// pour que l arène soit calibrée EXACTEMENT comme l aventure : une case (x,y)
+    /// tombe au même endroit du monde dans les deux modes. Repli sur le champ local
+    /// cellStep si aucun GridManager n est présent (origine (0,0), sans espacement).
+    /// </summary>
+    private void ResolveCellMetrics(out float cellSize, out float cellSpacing)
+    {
+        var gm = GridManager.Instance;
+        if (gm != null && gm.CellStep > 0f)
+        {
+            cellSize = gm.CellSize;
+            cellSpacing = gm.CellSpacing;
+        }
+        else
+        {
+            cellSize = cellStep;   // repli : le pas local fait office de taille de case
+            cellSpacing = 0f;
+        }
+    }
+
+    /// <summary>Base de biomes : champ local, sinon celle de GridManager.</summary>
+    private BiomeDatabase ResolveBiomeDatabase()
+    {
+        if (biomeDatabase != null) return biomeDatabase;
+        var gm = GridManager.Instance;
+        return gm != null ? gm.BiomeDatabaseAsset : null;
+    }
+
+    /// <summary>
+    /// Décalage pour centrer la petite grille d arène à l écran. Arrondi au pixel
+    /// (16 px/unité) : la grille reste alignée pixel-perfect sur le MÊME lattice
+    /// que l aventure (translation entière en pixels), donc une transition
+    /// arène↔aventure se fait sans décalage. Comme tout passe par GridToWorld
+    /// (vues, héros, ennemis), rien ne se décale par rapport au centre des cases.
+    /// </summary>
+    private Vector2 CenteringOffset(int w, int h, float cellSize, float cellSpacing)
+    {
+        float step = GridGeometry.Step(cellSize, cellSpacing);
+        float ox = Mathf.RoundToInt(-(w - 1) * step * 0.5f * 16f) / 16f;
+        float oy = Mathf.RoundToInt(-(h - 1) * step * 0.5f * 16f) / 16f;
+        return new Vector2(ox, oy);
+    }
+
+    // =========================================================================
     // Construction
     // =========================================================================
 
     public void BuildArena()
     {
+        // Nouveau run : réinitialise PV, endurance, XP et niveau du héros à chaque
+        // (re)construction (changement de stage et/ou de config). Les systèmes
+        // abonnés à OnRunStarted — PlayerStats, StaminaManager, barres d UI — se
+        // remettent à zéro. Les systèmes d aventure (LootSystem…) sont neutralisés
+        // en arène par leur garde ArenaGrid.Instance.
+        EventBus.Publish(new OnRunStarted());
+
         // Mode stage : la grille vient du StageConfig
         if (activeStage != null)
         {
@@ -271,13 +475,11 @@ public class CombatArena : MonoBehaviour
         Debug.Log($"<color=#00FF88>[CombatArena]</color> Build arena {gridWidth}x{gridHeight} " +
                   $"with {enemies.Count} enemies");
 
-        // Calculer l offset pour centrer la grille sur (0,0) si demandé
-        _gridOffset = centerGridOnZero
-            ? new Vector2(-(gridWidth - 1) * cellStep * 0.5f, -(gridHeight - 1) * cellStep * 0.5f)
-            : Vector2.zero;
+        ResolveCellMetrics(out float cs, out float csp);
+        _gridOffset = centerGridOnZero ? CenteringOffset(gridWidth, gridHeight, cs, csp) : Vector2.zero;
 
-        // 1. Grille logique
-        arenaGrid.Build(gridWidth, gridHeight, cellStep, _gridOffset);
+        // 1. Grille logique (calibrée comme l aventure, centrée à l écran)
+        arenaGrid.Build(gridWidth, gridHeight, cs, csp, _gridOffset);
 
         // 2. Visuel (sprites de sol)
         BuildFloor();
@@ -313,6 +515,10 @@ public class CombatArena : MonoBehaviour
         // 6. Positionner la caméra pour englober toute la grille
         if (autoPositionCamera) PositionCamera();
 
+        // Arène plate : pas de biome, pas de case cachée → pas de fog.
+        EnsureArenaFog();
+        _arenaFog.Clear();
+
         Debug.Log($"<color=#00FF88>[CombatArena]</color> Arena prête — " +
                   $"{_spawnedEnemies.Count} ennemi(s) actif(s)");
     }
@@ -331,7 +537,8 @@ public class CombatArena : MonoBehaviour
         cellVisualSize = cfg.cellVisualSize;
         floorColor = cfg.floorColor;
         centerGridOnZero = cfg.centerGridOnZero;
-        heroStartPos = cfg.heroStartPos;
+        // heroStartPos n est plus porte par l ArenaConfig : CombatArena le decide
+        // (voir PlaceHero / ResolveHeroStart).
 
         // Convertir ArenaConfig.EnemySpawnEntry → CombatArena.EnemySpawnEntry
         enemies.Clear();
@@ -375,6 +582,21 @@ public class CombatArena : MonoBehaviour
     /// <summary>Construit l arène depuis un StageConfig. False si le stage est invalide.</summary>
     private bool BuildStage(StageConfig stage)
     {
+        // v1 : tant que l editeur n existe pas, le texte ASCII est la source de
+        // verite. On le (re)importe a chaque chargement, pour que ce qui est tape
+        // dans le champ asciiSource soit exactement ce qui est joue — sans passer
+        // par le menu contextuel "Importer le texte ASCII".
+        if (stage.useAsciiAsSource && !string.IsNullOrWhiteSpace(stage.asciiSource))
+        {
+            string importErr;
+            if (!stage.LoadFromAscii(stage.asciiSource, stage.defaultBiome, out importErr))
+                Debug.LogError($"<color=#FF4444>[Stage]</color> '{stage.displayName}' : " +
+                               $"ASCII invalide — {importErr}. Cases precedentes conservees.");
+            else
+                Debug.Log($"<color=#66DDFF>[Stage]</color> '{stage.displayName}' : ASCII importe " +
+                          $"({stage.width}x{stage.height}, biome {stage.defaultBiome}).");
+        }
+
         var errors = new List<string>();
         var warnings = new List<string>();
         stage.Validate(errors, warnings);
@@ -390,31 +612,42 @@ public class CombatArena : MonoBehaviour
 
         gridWidth = stage.width;
         gridHeight = stage.height;
-        heroStartPos = stage.heroStart;
 
-        float step = stagePixelSnap ? ArenaGrid.SnapStep(cellStep) : cellStep;
-        _gridOffset = stageOriginAtZero
-            ? Vector2.zero
-            : new Vector2(-(gridWidth - 1) * step * 0.5f, -(gridHeight - 1) * step * 0.5f);
+        ResolveCellMetrics(out float cs, out float csp);
+        // Grille centrée à l écran via un décalage pixel-perfect, sur le même
+        // lattice que l aventure. Tout passe par GridToWorld (vues, héros, ennemis),
+        // donc rien ne se décale par rapport au centre des cases.
+        _gridOffset = centerGridOnZero ? CenteringOffset(gridWidth, gridHeight, cs, csp) : Vector2.zero;
 
         // 1. Grille logique : terrain, cases cachées, contenus, chiffres
-        arenaGrid.BuildFromStage(stage, step, _gridOffset);
+        arenaGrid.BuildFromStage(stage, cs, csp, _gridOffset);
 
         // 2. Config d ennemis par-dessus le stage (touches 1-9)
         if (activeConfig != null) ApplyEnemyConfigOnStage(activeConfig);
 
-        // 3. Vues + ennemis déjà visibles (les ennemis cachés apparaîtront à la révélation)
+        // 3. Vraies vues de biome (forêt/plage) + apparition des ennemis par la vue.
+        //    Les ennemis cachés apparaîtront à la révélation, via la vue elle-même.
         EnsureCellsParent();
-        if (_stageRuntime == null) _stageRuntime = GetComponent<StageRuntime>();
-        if (_stageRuntime == null) _stageRuntime = gameObject.AddComponent<StageRuntime>();
-        _stageRuntime.Build(arenaGrid, cellsParent, enemyPlacer, cellVisualSize);
+        if (_stageVisuals == null) _stageVisuals = GetComponent<StageVisuals>();
+        if (_stageVisuals == null) _stageVisuals = gameObject.AddComponent<StageVisuals>();
+        _stageVisuals.Build(arenaGrid, cellsParent, ResolveBiomeDatabase(), enemyPlacer, cs, csp, cellVisualSize,
+                            coastSpriteSet, coastSortingLayer, coastSortingOrder, coastFrameDuration,
+                            caveSpriteSet,
+                            mountainSpriteSet != null ? mountainSpriteSet.sprites : null,
+                            stage.mountains, mountainSortingLayer, mountainSortingOrder);
 
         // 4. Héros + caméra
         PlaceHero();
         if (autoPositionCamera) PositionCamera();
 
+        // 5. Fog selon le biome du stage (après le héros : la grotte a besoin de
+        //    sa position pour la vision initiale). Le mode découle du biome, les
+        //    interrupteurs vivent sur le composant ArenaFog.
+        EnsureArenaFog();
+        _arenaFog.Build(arenaGrid, stage.defaultBiome, cellVisualSize, cellsParent, fogSettings);
+
         Debug.Log($"<color=#00FF88>[CombatArena]</color> Stage prêt : '{stage.displayName}' " +
-                  $"{gridWidth}x{gridHeight} — {_stageRuntime.SpawnedEnemyCount} ennemi(s) visible(s)" +
+                  $"{gridWidth}x{gridHeight} — {_stageVisuals.SpawnedEnemyCount} ennemi(s) visible(s)" +
                   (activeConfig != null ? $" — ennemis de la config '{activeConfig.displayName}'" : "") +
                   "\n" + stage.ToAscii());
         return true;
@@ -436,13 +669,13 @@ public class CombatArena : MonoBehaviour
             {
                 if (e == null) continue;
 
-                bool onHero = e.position == heroStartPos;
-                if (onHero || !arenaGrid.MarkEnemyAt(e.position.x, e.position.y, e.enemyType))
+                // Ennemi sur une case infranchissable (eau, mur, montagne) ou hors
+                // grille : on l oublie sans gener le jeu, avec un avertissement.
+                if (!arenaGrid.MarkEnemyAt(e.position.x, e.position.y, e.enemyType))
                 {
                     skipped++;
                     Debug.LogWarning($"<color=#FFAA00>[Stage]</color> {e.enemyType} en " +
-                                     $"({e.position.x},{e.position.y}) ignoré : " +
-                                     (onHero ? "case du héros" : "hors grille ou obstacle"));
+                                     $"({e.position.x},{e.position.y}) ignoré : hors grille ou case infranchissable.");
                     continue;
                 }
                 placed++;
@@ -460,6 +693,13 @@ public class CombatArena : MonoBehaviour
         var parentGO = new GameObject("Cells");
         parentGO.transform.SetParent(transform, false);
         cellsParent = parentGO.transform;
+    }
+
+    /// <summary>Récupère (ou crée) le composant ArenaFog porté par cet objet.</summary>
+    private void EnsureArenaFog()
+    {
+        if (_arenaFog == null) _arenaFog = GetComponent<ArenaFog>();
+        if (_arenaFog == null) _arenaFog = gameObject.AddComponent<ArenaFog>();
     }
 
     /// <summary>Instancie les ArenaCellView colorés pour chaque case.</summary>
@@ -485,39 +725,124 @@ public class CombatArena : MonoBehaviour
     }
 
     /// <summary>Positionne la Main Camera pour que toute la grille soit visible.</summary>
+    /// <summary>Caméra de l arène : champ assigné, sinon Camera.main, sinon la 1ʳᵉ trouvée.</summary>
+    private Camera ResolveCamera()
+    {
+        if (arenaCamera != null) return arenaCamera;
+        var m = Camera.main;
+        if (m != null) return m;
+        return FindObjectOfType<Camera>();
+    }
+
     private void PositionCamera()
     {
-        var cam = Camera.main;
+        var cam = ResolveCamera();
         if (cam == null)
         {
-            Debug.LogWarning("[CombatArena] Camera.main null — impossible de la repositionner");
+            Debug.LogWarning("[CombatArena] Aucune caméra trouvée (assigne 'Arena Camera').");
             return;
         }
         if (!cam.orthographic)
         {
-            Debug.LogWarning("[CombatArena] Main Camera non-orthographique — laissee intacte");
+            Debug.LogWarning($"[CombatArena] Caméra '{cam.name}' non-orthographique — laissée intacte");
             return;
         }
+        _cam = cam;
 
-        // Pas réel de la grille (en mode stage il peut être arrondi au pixel)
-        float step = arenaGrid != null && arenaGrid.IsBuilt ? arenaGrid.CellStep : cellStep;
+        // Neutralise le CameraController de l aventure s il est présent sur cette
+        // caméra (MainCamera réutilisée) : il relerp la caméra vers son target et a
+        // son propre scroll molette → il recentrait la vue et se battait avec le
+        // scroll de l arène. En arène, c est CombatArena qui gère la caméra.
+        var advCtrl = cam.GetComponent<CameraController>();
+        if (advCtrl != null && advCtrl.enabled)
+        {
+            advCtrl.enabled = false;
+            Debug.Log("<color=#FFDD44>[CombatArena]</color> CameraController de l aventure " +
+                      "désactivé — l arène gère la caméra.");
+        }
 
-        // Centre de la grille
-        float centerX = (gridWidth - 1) * step * 0.5f + _gridOffset.x;
-        float centerY = (gridHeight - 1) * step * 0.5f + _gridOffset.y;
+        // Dimensions et positions RÉELLES de la grille construite (issues du stage
+        // config via ArenaGrid, placées comme les visuels avec GridToWorld), et NON
+        // des champs gridWidth/gridHeight qui peuvent être ceux de l arène plate.
+        int w, h; float step, centerX, gridBottomY, gridTopY;
+        if (arenaGrid != null && arenaGrid.IsBuilt)
+        {
+            w = arenaGrid.Width; h = arenaGrid.Height; step = arenaGrid.CellStep;
+            Vector3 bl = arenaGrid.GridToWorld(0, 0);
+            Vector3 tr = arenaGrid.GridToWorld(w - 1, h - 1);
+            centerX = (bl.x + tr.x) * 0.5f;
+            gridBottomY = bl.y - 0.5f * step;
+            gridTopY = tr.y + 0.5f * step;
+        }
+        else
+        {
+            w = gridWidth; h = gridHeight; step = cellStep;
+            float cY = (h - 1) * step * 0.5f + _gridOffset.y;
+            centerX = (w - 1) * step * 0.5f + _gridOffset.x;
+            gridBottomY = cY - h * 0.5f * step;
+            gridTopY = cY + h * 0.5f * step;
+        }
+        float centerY = (gridBottomY + gridTopY) * 0.5f;
+        float halfGridH = (gridTopY - gridBottomY) * 0.5f;
 
-        cam.transform.position = new Vector3(centerX, centerY, -10f);
+        // AUCUN zoom auto : taille de vue FIXE, pilotée par les rangées visibles
+        // (défaut 13). Les cases gardent toujours la même taille à l écran.
+        float rows = cameraVisibleRows > 0f ? cameraVisibleRows : 13f;
+        cam.orthographicSize = rows * 0.5f * step;
+        float size = cam.orthographicSize;
+        float z = cam.transform.position.z;
 
-        // Taille ortho pour englober grille + marge (largeur ou hauteur dominante)
-        float halfH = (gridHeight * 0.5f + cameraMargin) * step;
-        float halfW = (gridWidth * 0.5f + cameraMargin) * step / cam.aspect;
-        cam.orthographicSize = Mathf.Max(halfH, halfW);
+        // Scroll vertical (recalculé à CHAQUE stage). reach > 0 ⇔ grille + marge plus
+        // grande que la vue ⇔ scroll nécessaire.
+        float reach = halfGridH + cameraMargin * step - size;
+        if (reach <= 0f)
+        {
+            _camScrollEnabled = false;
+            cam.transform.position = new Vector3(centerX, centerY, z);
+        }
+        else
+        {
+            // Grille trop haute : scroll actif, on DÉMARRE en bas (héros spawn en bas).
+            _camScrollEnabled = true;
+            _camScrollMin = centerY - reach; // bas (marge basse)
+            _camScrollMax = centerY + reach; // haut
+            cam.transform.position = new Vector3(centerX, _camScrollMin, z);
+        }
 
-        Debug.Log($"<color=#00FF88>[CombatArena]</color> Camera positionnée à ({centerX:F2},{centerY:F2}) " +
-                  $"size={cam.orthographicSize:F2}");
+        Debug.Log($"<color=#00FF88>[CombatArena]</color> Caméra '{cam.name}' " +
+                  $"({centerX:F2},{cam.transform.position.y:F2}) grille {w}x{h} " +
+                  $"size={size:F2} scroll={(_camScrollEnabled ? "ACTIF (grille haute)" : "bloqué")}");
     }
 
-    /// <summary>Téléporte le héros à la position de départ.</summary>
+    /// <summary>Scroll vertical à la molette quand la grille dépasse l écran.</summary>
+    private void HandleCameraScroll()
+    {
+        if (!_camScrollEnabled) return;
+        var mouse = Mouse.current;
+        if (mouse == null) return;
+
+        float wheel = mouse.scroll.ReadValue().y;
+        if (wheel > 0.01f || wheel < -0.01f)
+        {
+            var cam = _cam != null ? _cam : ResolveCamera();
+            if (cam == null) return;
+            var p = cam.transform.position;
+            p.y = Mathf.Clamp(p.y + (wheel > 0f ? cameraScrollStep : -cameraScrollStep),
+                              _camScrollMin, _camScrollMax);
+            cam.transform.position = p;
+        }
+    }
+
+    /// <summary>
+    /// Place le héros sur une case de sol marchable.
+    ///
+    /// Le départ vient du champ heroStartPos (décidé par le script, plus par les
+    /// configs). Si cette case ne convient pas (hors grille, obstacle, ou occupée
+    /// par un ennemi), on prend la case marchable la plus proche du centre-bas, en
+    /// préférant une case déjà révélée. Si la case retenue est cachée (un arbre),
+    /// on la révèle pour que le héros se tienne sur du sol ouvert — comme le
+    /// premier clic de l aventure.
+    /// </summary>
     private void PlaceHero()
     {
         var hero = HeroController.Instance;
@@ -527,11 +852,15 @@ public class CombatArena : MonoBehaviour
             return;
         }
 
-        if (!arenaGrid.IsInBounds(heroStartPos.x, heroStartPos.y))
-        {
-            Debug.LogWarning($"[CombatArena] heroStartPos ({heroStartPos.x},{heroStartPos.y}) hors limites");
-            heroStartPos = new Vector2Int(gridWidth / 2, 1);
-        }
+        heroStartPos = ResolveHeroStart();
+
+        // Révéler la case de départ si elle est cachée — en RÉVÉLATION SIMPLE
+        // (sans cascade), pour que l arbre du héros devienne une seule case vide
+        // sans ouvrir toute la forêt connectée. La cascade normale reste active
+        // en jeu via les clics (RevealCell).
+        var startCell = arenaGrid.GetCell(heroStartPos.x, heroStartPos.y);
+        if (startCell != null && !startCell.IsRevealed)
+            arenaGrid.RevealSingle(heroStartPos.x, heroStartPos.y);
 
         var worldPos = arenaGrid.GridToWorld(heroStartPos.x, heroStartPos.y);
         hero.transform.position = worldPos;
@@ -551,6 +880,53 @@ public class CombatArena : MonoBehaviour
                   $"world({worldPos.x:F2},{worldPos.y:F2}) HasAppeared=true, SR enabled");
     }
 
+    /// <summary>Case où le héros peut se tenir : dans la grille, ni obstacle, ni ennemi.</summary>
+    private bool IsGoodHeroCell(int x, int y)
+    {
+        if (!arenaGrid.IsInBounds(x, y)) return false;
+        var c = arenaGrid.GetCell(x, y);
+        if (c == null || c.IsObstacle) return false;
+        if (c.IsEnemy || c.IsBoss) return false;
+        return true;
+    }
+
+    /// <summary>
+    /// Choisit une case de départ marchable : heroStartPos si elle convient, sinon
+    /// la case marchable la plus proche du centre-bas (distance de Manhattan), en
+    /// préférant une case déjà révélée.
+    /// </summary>
+    private Vector2Int ResolveHeroStart()
+    {
+        if (IsGoodHeroCell(heroStartPos.x, heroStartPos.y)) return heroStartPos;
+
+        // Origine de la recherche : la position voulue si elle est dans la grille,
+        // sinon le centre-bas de la grille.
+        Vector2Int origin = arenaGrid.IsInBounds(heroStartPos.x, heroStartPos.y)
+            ? heroStartPos
+            : new Vector2Int(gridWidth / 2, 0);
+
+        Vector2Int bestRevealed = new Vector2Int(-1, -1); int bestRevealedD = int.MaxValue;
+        Vector2Int bestAny = new Vector2Int(-1, -1); int bestAnyD = int.MaxValue;
+
+        for (int x = 0; x < gridWidth; x++)
+        {
+            for (int y = 0; y < gridHeight; y++)
+            {
+                if (!IsGoodHeroCell(x, y)) continue;
+                int d = Mathf.Abs(x - origin.x) + Mathf.Abs(y - origin.y);
+                if (d < bestAnyD) { bestAnyD = d; bestAny = new Vector2Int(x, y); }
+
+                var c = arenaGrid.GetCell(x, y);
+                if (c != null && c.IsRevealed && d < bestRevealedD)
+                { bestRevealedD = d; bestRevealed = new Vector2Int(x, y); }
+            }
+        }
+
+        if (bestRevealed.x >= 0) return bestRevealed; // sol déjà révélé, de préférence
+        if (bestAny.x >= 0) return bestAny;           // sinon un arbre (sera révélé par PlaceHero)
+        return new Vector2Int(gridWidth / 2, 0);      // dernier recours (Validate a refusé le tout-obstacle)
+    }
+
     // =========================================================================
     // Reset (sans relancer Play)
     // =========================================================================
@@ -567,7 +943,8 @@ public class CombatArena : MonoBehaviour
         _spawnedCells.Clear();
 
         // Vues et ennemis du stage précédent (sans effet en arène plate)
-        if (_stageRuntime != null) _stageRuntime.Clear();
+        if (_stageVisuals != null) _stageVisuals.Clear();
+        if (_arenaFog != null) _arenaFog.Clear();
 
         arenaGrid?.Clear();
 

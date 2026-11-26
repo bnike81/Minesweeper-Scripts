@@ -1,12 +1,12 @@
-using UnityEngine;
+ï»¿using UnityEngine;
 
 /// <summary>
-/// ArenaCellView — Affichage visuel d une case d arène.
+/// ArenaCellView â€” Affichage visuel d une case d arÃ¨ne.
 ///
 /// Chaque case = un GameObject avec SpriteRenderer rempli d une couleur unie.
-/// Pas de biome, pas d animation, pas d overlay — juste un pavé coloré.
+/// Pas de biome, pas d animation, pas d overlay â€” juste un pavÃ© colorÃ©.
 ///
-/// Instancié par CombatArena.BuildFloor() apres ArenaGrid.Build().
+/// InstanciÃ© par CombatArena.BuildFloor() apres ArenaGrid.Build().
 /// </summary>
 public class ArenaCellView : MonoBehaviour
 {
@@ -17,7 +17,7 @@ public class ArenaCellView : MonoBehaviour
 
     /// <summary>
     /// Initialise la case : position monde, couleur, taille.
-    /// Crée le SpriteRenderer si absent.
+    /// CrÃ©e le SpriteRenderer si absent.
     /// </summary>
     public void Setup(int x, int y, float cellSize, Color color)
     {
@@ -40,8 +40,8 @@ public class ArenaCellView : MonoBehaviour
     }
 
     /// <summary>
-    /// Crée un sprite blanc 4x4 pixels (teinté via SpriteRenderer.color).
-    /// Partagé entre toutes les cases pour économiser la mémoire.
+    /// CrÃ©e un sprite blanc 4x4 pixels (teintÃ© via SpriteRenderer.color).
+    /// PartagÃ© entre toutes les cases pour Ã©conomiser la mÃ©moire.
     /// </summary>
     private static Sprite CreateFloorSprite()
     {
