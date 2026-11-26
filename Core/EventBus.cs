@@ -71,7 +71,10 @@ public struct OnBossRevealed { public int X, Y; }
 public struct OnItemCollected { public string ItemId; }
 
 // ---- Joueur -----------------------------------------------------------------
-public struct OnPlayerDamaged { public int Damage, CurrentHP, MaxHP; }
+// Damage : degats en COEURS entiers (legacy : pieges, projectiles, danger a la revelation).
+// DamageHalfHearts : degats en DEMI-COEURS (0.5 HP = 1). Prioritaire si > 0, sinon on
+// retombe sur Damage*2. Permet aux ennemis (chauve-souris volante, etc.) d infliger 0.5.
+public struct OnPlayerDamaged { public int Damage, CurrentHP, MaxHP, DamageHalfHearts; }
 public struct OnPlayerHealed { public int Amount, CurrentHP, MaxHP; }
 public struct OnPlayerDied { }
 public struct OnXPGained { public int Amount; public int TotalXP; }

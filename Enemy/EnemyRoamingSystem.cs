@@ -21,7 +21,7 @@ using System.Collections.Generic;
 /// SETUP :
 ///   1. Creer un GameObject vide "EnemyRoamingSystem" dans la scene Core
 ///   2. Ajouter ce script
-///   3. Assigner les 10 arrays de sprites shake dans l'Inspector
+///   3. Assigner les 12 arrays de sprites shake dans l'Inspector
 ///
 /// DEPENDANCES (patches a appliquer) :
 ///   - GridManager.MoveEnemyOnGrid(fromX, fromY, toX, toY) — Option B
@@ -66,6 +66,9 @@ public class EnemyRoamingSystem : MonoBehaviour
     [Tooltip("Canope ensemble : tout secoue — utilise pour zone ours 2x2")]
     [SerializeField] private Sprite[] _forestShakeCanopeEnsemble;
 
+    [Tooltip("Buisson foret : secoue isole (1 case) — cible de tir arc")]
+    [SerializeField] private Sprite[] _forestShakeBuisson;
+
     // ─── Inspector — Shake Palmier Plage (2 sprites par array) ────────────────
 
     [Header("=== Shake Palmier Plage ===")]
@@ -74,6 +77,9 @@ public class EnemyRoamingSystem : MonoBehaviour
     [SerializeField] private Sprite[] _palmShakeCanopeBas;
     [SerializeField] private Sprite[] _palmShakeCanopeHaut;
     [SerializeField] private Sprite[] _palmShakeCanopeEnsemble;
+
+    [Tooltip("Buisson plage : secoue isole (1 case) — cible de tir arc")]
+    [SerializeField] private Sprite[] _palmShakeBuisson;
 
     // ─── Inspector — Timing animation ─────────────────────────────────────────
 
@@ -105,7 +111,8 @@ public class EnemyRoamingSystem : MonoBehaviour
         Cime,             // Case de depart = haut de foret (Cime)
         CanopeBas,        // Case au-dessus du depart : seule la couche avant secoue
         CanopeHaut,       // Case du depart ou en-dessous : les deux couches secouent
-        CanopeEnsemble    // Zone ours : tout secoue (les deux couches pleinement)
+        CanopeEnsemble,   // Zone ours : tout secoue (les deux couches pleinement)
+        Buisson           // Buisson isole (1 case, pas de propagation) — tir arc
     }
 
     // ─── Etat interne ─────────────────────────────────────────────────────────
@@ -451,6 +458,35 @@ public class EnemyRoamingSystem : MonoBehaviour
     }
 
     // =========================================================================
+    // SHAKE — POINT D'ENTREE PUBLIC (tir d'arc)
+    // =========================================================================
+
+    /// <summary>
+    /// Declenche un shake sur une case CIBLEE (ex: fleche d'arc sur un arbre cache).
+    /// Reutilise exactement la logique de ronde (meme mapping tronc/cime/canope/buisson,
+    /// memes exclusions), SANS deplacement ni revelation. Retourne true si un shake a
+    /// ete declenche. Buisson inclus (le roaming les exclut, l'arc peut les shaker).
+    /// </summary>
+    public bool ShakeHiddenCell(int x, int y)
+    {
+        var gm = GridManager.Instance;
+        if (gm == null) return false;
+        if (!MinesweeperLogic.IsInBounds(x, y, gm.Width, gm.Height)) return false;
+
+        var cell = gm.GetCell(x, y);
+        if (cell == null || cell.IsRevealed) return false;
+
+        // Memes exclusions visuelles que la ronde
+        if (CaveManager.Instance != null && CaveManager.Instance.IsInCave) return false;
+        BiomeType biome = cell.Biome;
+        if (biome != BiomeType.Forest && biome != BiomeType.Beach) return false;
+        if (IsFrontierCell(gm, x, y)) return false;
+
+        TriggerStandardShake(x, y, gm);
+        return true;
+    }
+
+    // =========================================================================
     // SHAKE FEUILLAGE — DISPATCH
     // =========================================================================
 
@@ -485,40 +521,52 @@ public class EnemyRoamingSystem : MonoBehaviour
     /// <summary>
     /// Shake standard (loup, bandit, etc.) : 2 cases affectees.
     ///
-    /// Selon le TreeLayerType de la case de depart :
-    ///   Canopy (milieu foret) : y0 = canope haut, y+1 = canope bas
-    ///   Trunk  (bas de foret) : y0 = tronc,       y+1 = canope bas
-    ///   Cime   (haut de foret) : y0 = cime,        y-1 = canope haut
+    /// Selon le TreeLayerType de la case de depart (2e case = sprite de SON type) :
+    ///   Trunk  (bas de foret)  : y0 = Tronc ; y+1 = Cime si cime exposee sinon CanopeBas
+    ///   Cime   (haut de foret) : y0 = Cime  ; y-1 = Tronc si tronc expose sinon CanopeHaut
+    ///   Canopy (milieu foret)  : y0 = CanopeBas ; y-1 = Tronc si tronc expose sinon CanopeHaut
+    ///   Buisson                : y0 = Buisson (1 case)
     /// </summary>
     private void TriggerStandardShake(int x, int y, GridManager gm)
     {
         var layerType = ComputeTreeLayerType(gm, x, y);
 
+        // [ShakeDiag TEMP] — a retirer apres diagnostic
+        {
+            var _dc = gm.GetCell(x, y);
+            if (_dc != null && _dc.Biome == BiomeType.Beach)
+                Debug.Log($"<color=#00BBFF>[ShakeDiag]</color> DEPART palm ({x},{y}) classe={layerType}");
+        }
+
         switch (layerType)
         {
-            case ForestCellView.TreeLayerType.Canopy:
-                // Milieu de foret : les deux couches de y0 secouent,
-                // y+1 seulement la couche avant (cime de l'arbre de y0)
-                PlayShakeOnCell(x, y, ShakeType.CanopeHaut);
-                PlayShakeOnCell(x, y + 1, ShakeType.CanopeBas);
-                break;
-
             case ForestCellView.TreeLayerType.Trunk:
-                // Bas de foret : y0 est un tronc expose,
-                // y+1 est la cime de cet arbre (couche avant secoue)
+                // Tronc expose (revele dessous) : y0 = Tronc.
+                // y+1 (la cime de cet arbre) prend le sprite de SON type :
+                // Cime si cime exposee, sinon CanopeBas.
                 PlayShakeOnCell(x, y, ShakeType.Tronc);
-                PlayShakeOnCell(x, y + 1, ShakeType.CanopeBas);
+                PlayShakeOnCell(x, y + 1, UpperPropagationType(gm, x, y + 1));
                 break;
 
             case ForestCellView.TreeLayerType.Cime:
-                // Haut de foret : y0 est une cime exposee,
-                // y-1 contient le tronc de cet arbre (les deux couches secouent)
+                // Cime exposee (revele dessus) : y0 = Cime.
+                // y-1 (le tronc de cet arbre) prend le sprite de SON type :
+                // Tronc si tronc expose, sinon CanopeHaut.
                 PlayShakeOnCell(x, y, ShakeType.Cime);
-                PlayShakeOnCell(x, y - 1, ShakeType.CanopeHaut);
+                PlayShakeOnCell(x, y - 1, LowerPropagationType(gm, x, y - 1));
+                break;
+
+            case ForestCellView.TreeLayerType.Canopy:
+                // Milieu de foret : la case qui shake prend CanopeBas (couche
+                // avant) ; celle EN-DESSOUS (y-1) prend le sprite de son type :
+                // Tronc si tronc expose, sinon CanopeHaut.
+                PlayShakeOnCell(x, y, ShakeType.CanopeBas);
+                PlayShakeOnCell(x, y - 1, LowerPropagationType(gm, x, y - 1));
                 break;
 
             case ForestCellView.TreeLayerType.Buisson:
-                // Ne devrait pas arriver (exclu du roaming)
+                // Buisson isole : 1 seule case, pas de propagation.
+                PlayShakeOnCell(x, y, ShakeType.Buisson);
                 break;
         }
     }
@@ -592,8 +640,27 @@ public class EnemyRoamingSystem : MonoBehaviour
         var renderer = treeLayer.TreeLayerRenderer;
         if (renderer == null || !renderer.enabled) return;
 
+        // Chaque case shake selon SON PROPRE type rendu. Trunk/Cime/Buisson sont
+        // non-ambigus → ils PRIMENT sur le type demande par l'appelant (shake standard
+        // OU ours). Seules les cases Canopy honorent le type canope demande
+        // (CanopeBas/CanopeHaut/CanopeEnsemble) : la couche qui bouge depend de l'arbre
+        // qui shake, direction connue seulement de l'appelant.
+        ShakeType effectiveType = shakeType;
+        switch (ComputeTreeLayerType(gm, x, y))
+        {
+            case ForestCellView.TreeLayerType.Trunk: effectiveType = ShakeType.Tronc; break;
+            case ForestCellView.TreeLayerType.Cime: effectiveType = ShakeType.Cime; break;
+            case ForestCellView.TreeLayerType.Buisson: effectiveType = ShakeType.Buisson; break;
+                // Canopy : on conserve le type canope demande par l'appelant.
+        }
+
         // Obtenir les 2 sprites de shake correspondants
-        Sprite[] shakeSprites = GetShakeSprites(cellBiome, shakeType);
+        Sprite[] shakeSprites = GetShakeSprites(cellBiome, effectiveType);
+
+        // [ShakeDiag TEMP] — a retirer apres diagnostic
+        if (cellBiome == BiomeType.Beach)
+            Debug.Log($"<color=#00BBFF>[ShakeDiag]</color> CASE palm ({x},{y}) demande={shakeType} applique={effectiveType} frames={(shakeSprites == null ? -1 : shakeSprites.Length)}");
+
         if (shakeSprites == null || shakeSprites.Length < 2) return;
 
         StartCoroutine(PlayShakeCoroutine(renderer, shakeSprites));
@@ -640,6 +707,7 @@ public class EnemyRoamingSystem : MonoBehaviour
                 ShakeType.CanopeBas => _forestShakeCanopeBas,
                 ShakeType.CanopeHaut => _forestShakeCanopeHaut,
                 ShakeType.CanopeEnsemble => _forestShakeCanopeEnsemble,
+                ShakeType.Buisson => _forestShakeBuisson,
                 _ => null
             };
         }
@@ -653,6 +721,7 @@ public class EnemyRoamingSystem : MonoBehaviour
                 ShakeType.CanopeBas => _palmShakeCanopeBas,
                 ShakeType.CanopeHaut => _palmShakeCanopeHaut,
                 ShakeType.CanopeEnsemble => _palmShakeCanopeEnsemble,
+                ShakeType.Buisson => _palmShakeBuisson,
                 _ => null
             };
         }
@@ -677,6 +746,30 @@ public class EnemyRoamingSystem : MonoBehaviour
         if (belowRevealed) return ForestCellView.TreeLayerType.Trunk;
         if (aboveRevealed) return ForestCellView.TreeLayerType.Cime;
         return ForestCellView.TreeLayerType.Canopy;
+    }
+
+    /// <summary>
+    /// Sprite de la case AU-DESSUS d'un tronc qui shake (sa cime).
+    /// Cime exposee -> Cime (couche avant pure) ; sinon canope -> CanopeBas
+    /// (seule la couche avant secoue, tronc arriere stable).
+    /// </summary>
+    private ShakeType UpperPropagationType(GridManager gm, int x, int yUp)
+    {
+        return (ComputeTreeLayerType(gm, x, yUp) == ForestCellView.TreeLayerType.Cime)
+            ? ShakeType.Cime
+            : ShakeType.CanopeBas;
+    }
+
+    /// <summary>
+    /// Sprite de la case EN-DESSOUS d'une cime/canope qui shake (son tronc).
+    /// Tronc expose -> Tronc (couche arriere pure) ; sinon canope -> CanopeHaut
+    /// (les deux couches secouent).
+    /// </summary>
+    private ShakeType LowerPropagationType(GridManager gm, int x, int yLow)
+    {
+        return (ComputeTreeLayerType(gm, x, yLow) == ForestCellView.TreeLayerType.Trunk)
+            ? ShakeType.Tronc
+            : ShakeType.CanopeHaut;
     }
 
     /// <summary>

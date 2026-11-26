@@ -39,6 +39,14 @@ public class GameModeConfig : MonoBehaviour
     [Tooltip("Révéler toute la grille au démarrage")]
     [SerializeField] private bool _debugRevealAll = false;
 
+    [Header("=== Cheats de développement ===")]
+    [Tooltip("ÉPÉE uniquement. Si activé : cliquer une case cachée LOINTAINE fait voyager " +
+             "le héros jusqu'à elle (via FindBestLaunchPad) puis révèle — révélation « n'importe " +
+             "où » pour le développement. Si désactivé (jeu réel) : l'épée ne révèle que ce qui " +
+             "est à portée de saut + adjacent depuis la position ACTUELLE du héros. N'affecte " +
+             "jamais l'arc ni le javelot.")]
+    [SerializeField] private bool _cheatSwordRevealAnywhere = true;
+
     // ─── Accesseurs ──────────────────────────────────────────────────────────
 
     public bool IsDebug => _mode == GameMode.Debug;
@@ -48,6 +56,11 @@ public class GameModeConfig : MonoBehaviour
     public float DebugDangerRatio => _debugDangerRatio;
     public bool DebugSpawnMountain => _debugSpawnMountainNow;
     public bool DebugRevealAll => _debugRevealAll;
+
+    /// <summary>ÉPÉE uniquement — cheat dev : révélation par voyage « n'importe où » au clic.
+    /// OFF = jeu réel (épée révèle seulement à portée de saut + adjacent depuis la position
+    /// actuelle). N'affecte jamais arc/javelot.</summary>
+    public bool CheatSwordRevealAnywhere => _cheatSwordRevealAnywhere;
 
     private void Awake()
     {

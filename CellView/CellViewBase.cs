@@ -49,6 +49,15 @@ public class CellViewBase : MonoBehaviour, IPointerClickHandler, ICellView
     public int X => _cell?.X ?? 0;
     public int Y => _cell?.Y ?? 0;
 
+    /// <summary>
+    /// En arène (mode stage), le clic est géré par HeroController (le héros
+    /// s approche puis révèle). StageVisuals met ce drapeau à true pour que la vue
+    /// ne déclenche pas EN PLUS une révélation directe sur GridManager (présent en
+    /// TestArena), ce qui ferait un double chemin sur la mauvaise grille.
+    /// Défaut false : comportement de l aventure inchangé.
+    /// </summary>
+    public bool SuppressDirectClick { get; set; } = false;
+
     // =========================================================================
     // Init
     // =========================================================================
@@ -157,13 +166,39 @@ public class CellViewBase : MonoBehaviour, IPointerClickHandler, ICellView
     public void OnPointerClick(PointerEventData eventData)
     {
         if (_cell == null) return;
+        if (SuppressDirectClick) return; // arène : c est HeroController qui gère le clic
         var gm = GridManager.Instance;
         if (gm == null) return;
 
         if (eventData.button == PointerEventData.InputButton.Left)
+        {
+            // Révélation DIRECTE d'une case cachée (clic sur la case, sans le héros) =
+            // débridage dev. Après l'apparition du héros, réservée au CHEAT GameModeConfig
+            // (ÉPÉE uniquement). Sinon → on ne révèle pas ici : le HeroController gère
+            // (approche/saut pour l'épée ; tir pour arc/javelot).
+            if (!_cell.IsRevealed
+                && HeroController.Instance != null
+                && HeroController.Instance.HasAppeared
+                && !DirectRevealCheatAllowed())
+            {
+                return;
+            }
             gm.RevealCell(_cell.X, _cell.Y);
+        }
         else if (eventData.button == PointerEventData.InputButton.Right)
             gm.ToggleFlag(_cell.X, _cell.Y);
+    }
+
+    /// <summary>Révélation directe au clic (sans héros) autorisée ? = CHEAT dev
+    /// GameModeConfig « Sword Reveal Anywhere », ÉPÉE uniquement (jamais arc/javelot).
+    /// N'affecte pas l'arène (SuppressDirectClick gère ce cas en amont).</summary>
+    private static bool DirectRevealCheatAllowed()
+    {
+        var gmc = GameModeConfig.Instance;
+        if (gmc == null || !gmc.CheatSwordRevealAnywhere) return false;
+        var hc = HeroCombat.Instance;
+        if (hc != null && hc.IsRangedEquipped) return false; // épée uniquement
+        return true;
     }
 
     // =========================================================================

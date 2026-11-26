@@ -1,43 +1,29 @@
 ﻿using UnityEngine;
+using System.Collections;
 using System.Collections.Generic;
 
 /// <summary>
-/// ArcherWatcher - Surveille les archers cachés et déclenche leur révélation
-/// quand le héros entre dans leur portée de tir.
+/// ArcherWatcher — surveille les ennemis A DISTANCE (ranged) encore CACHÉS et déclenche leur
+/// INITIATIVE d'éclaireur quand, à une révélation du héros, ils remplissent les 2 conditions
+/// (voir RangedInitiative : fenêtre de tir Chebyshev + clairière).
 ///
-/// FONCTIONNEMENT :
-///   • Souscrit à OnCellsRevealed (événement de batch).
-///   • Pour chaque case révélée, scan les cases voisines non-révélées.
-///   • Si une case non-révélée = archer ET héros dans la portée → ForceRevealArcher.
-///   • ForceRevealArcher marque la case révélée, spawne l'EnemyInstance,
-///     qui déclenche Initialize → SubscribeArcherEvents → StartBehaviour
-///     → CheckArcherTrigger → l'archer attaque.
+/// UNIFIE aventure et arène via ActiveGrid.Current :
+///   • AVENTURE (MainGrid) : l'ennemi caché n'existe pas encore → on le révèle de force
+///     (ForceRevealArcher) ce qui le spawne, puis on déclenche son initiative.
+///   • ARÈNE (ArenaGrid) : l'ennemi est pré-placé sous un arbre (il existe déjà, case cachée)
+///     → on révèle la case (RevealCell) puis on déclenche son initiative sur l'instance.
 ///
-/// SETUP SCÈNE :
-///   Créer un GameObject "ArcherWatcher" et y attacher ce script.
-///   Aucun autre setup nécessaire.
+/// L'initiative = le TOUR de l'ennemi joué par TurnManager (ennemi d'abord) : "!" puis UNE
+/// attaque, en séquence stricte → jamais de double, même à plusieurs ennemis révélés d'un
+/// coup. Un ennemi déjà révélé au départ n'est jamais candidat (le watcher ne regarde que les
+/// cases CACHÉES) → il suit son comportement normal.
+///
+/// SETUP SCÈNE : un GameObject "ArcherWatcher" avec ce script, placé dans Core (présent dans
+/// les deux modes). Le nombre de voisins requis se règle par ennemi sur EnemyData.
 /// </summary>
 public class ArcherWatcher : MonoBehaviour
 {
     public static ArcherWatcher Instance { get; private set; }
-
-    [Header("Portée (fallback)")]
-    [Tooltip("Fallback si EnemyDatabase n est pas charge. " +
-             "Sinon lit attackRange depuis EnemyData.")]
-    [SerializeField, Range(2, 6)] private int _detectionRangeFallback = 4;
-
-    /// <summary>Portee effective : lit EnemyData si disponible.</summary>
-    private int DetectionRange
-    {
-        get
-        {
-            var data = EnemyDatabase.Instance?.Get(CellContent.Enemy_BanditArcher);
-            return data?.attackRange ?? _detectionRangeFallback;
-        }
-    }
-
-    // Évite de traiter le même archer deux fois dans un même événement
-    private readonly HashSet<(int, int)> _checked = new HashSet<(int, int)>();
 
     private void Awake()
     {
@@ -45,63 +31,94 @@ public class ArcherWatcher : MonoBehaviour
         Instance = this;
     }
 
-    private void OnEnable()
-    {
-        EventBus.Subscribe<OnCellsRevealed>(OnCellsRevealed);
-        EventBus.Subscribe<OnRunStarted>(OnRunStarted);
-    }
+    private void OnEnable() { EventBus.Subscribe<OnCellsRevealed>(OnCellsRevealed); }
+    private void OnDisable() { EventBus.Unsubscribe<OnCellsRevealed>(OnCellsRevealed); }
 
-    private void OnDisable()
-    {
-        EventBus.Unsubscribe<OnCellsRevealed>(OnCellsRevealed);
-        EventBus.Unsubscribe<OnRunStarted>(OnRunStarted);
-    }
+    /// <summary>Grille active (ArenaGrid en arène, MainGrid/souterrain en aventure).</summary>
+    private IGridContext Grid => ActiveGrid.Current;
 
-    private void OnRunStarted(OnRunStarted e)
+    private bool IsRevealed(int x, int y)
     {
-        _checked.Clear();
+        var g = Grid;
+        if (g == null) return false;
+        if (x < 0 || y < 0 || x >= g.Width || y >= g.Height) return false;
+        var c = g.GetCell(x, y);
+        return c != null && c.IsRevealed;
     }
 
     private void OnCellsRevealed(OnCellsRevealed evt)
     {
-        var gm = GridManager.Instance;
+        var g = Grid;
         var hero = HeroController.Instance;
-        if (gm == null || hero == null || evt.Cells == null) return;
+        if (g == null || hero == null || evt.Cells == null) return;
         if (!hero.HasAppeared) return;
 
-        // FIX "Collection was modified" :
-        // ForceRevealArcher() publie un nouveau OnCellsRevealed pendant qu'on itère evt.Cells.
-        // Un snapshot ToArray() immunise notre boucle contre toute modification de la liste source.
+        // Snapshot : révéler republie un OnCellsRevealed pendant qu'on itère.
         var cells = evt.Cells.ToArray();
 
+        // 1) Candidats = ennemis ranged CACHÉS adjacents à une case qui vient d'être révélée.
+        var candidates = new HashSet<(int, int)>();
         foreach (var c in cells)
         {
-            int range = DetectionRange;
-            for (int dx = -range; dx <= range; dx++)
-                for (int dy = -range; dy <= range; dy++)
+            for (int dx = -1; dx <= 1; dx++)
+                for (int dy = -1; dy <= 1; dy++)
                 {
-                    int nx = c.X + dx;
-                    int ny = c.Y + dy;
+                    if (dx == 0 && dy == 0) continue;
+                    int nx = c.X + dx, ny = c.Y + dy;
+                    if (nx < 0 || ny < 0 || nx >= g.Width || ny >= g.Height) continue;
+                    if (candidates.Contains((nx, ny))) continue;
 
-                    if (nx < 0 || ny < 0 || nx >= gm.Width || ny >= gm.Height) continue;
-                    if (_checked.Contains((nx, ny))) continue;
-
-                    var cell = gm.GetCell(nx, ny);
+                    var cell = g.GetCell(nx, ny);
                     if (cell == null || cell.IsRevealed) continue;
-                    if (cell.Content != CellContent.Enemy_BanditArcher) continue;
 
-                    _checked.Add((nx, ny));
+                    var d = EnemyDatabase.Instance?.Get(cell.Content);
+                    if (d == null || d.behavior != EnemyBehaviorType.Ranged) continue;
 
-                    int heroDist = Mathf.Max(
-                        Mathf.Abs(hero.GridPosition.x - nx),
-                        Mathf.Abs(hero.GridPosition.y - ny));
-
-                    if (heroDist < 1 || heroDist > range) continue;
-
-                    MainGrid.Instance?.ForceRevealArcher(nx, ny);
+                    candidates.Add((nx, ny));
                 }
         }
 
-        _checked.Clear();
+        // 2) Pour chaque candidat : 2 conditions → révéler (= il se dévoile en éclaireur) puis
+        // POSER le marqueur d'initiative sur l'instance. TurnManager jouera son tour en premier
+        // ("!" + une attaque), une seule fois (séquence stricte → jamais de double).
+        foreach (var (ax, ay) in candidates)
+        {
+            var cell = g.GetCell(ax, ay);
+            if (cell == null || cell.IsRevealed) continue;
+            var d = EnemyDatabase.Instance?.Get(cell.Content);
+            if (!RangedInitiative.CanSpot(d, ax, ay, hero.GridPosition, IsRevealed)) continue;
+
+            RevealEnemy(ax, ay);
+
+            // Aventure : l'ennemi vient d'être spawné (synchrone) ; arène : il pré-existe.
+            // On le marque tout de suite (marquage synchrone, pas de différé → pas de risque
+            // de re-poser le marqueur après que l'ennemi ait joué).
+            MarkInitiative(ax, ay);
+        }
+    }
+
+    /// Révèle la case de l'ennemi, en s'adaptant au mode (force-reveal surface, sinon RevealCell).
+    private void RevealEnemy(int x, int y)
+    {
+        if (MainGrid.Instance != null)
+            MainGrid.Instance.ForceRevealArcher(x, y);   // aventure : révèle + spawne
+        else
+            ActiveGrid.Current?.RevealCell(x, y);        // arène : révèle la case (ennemi pré-placé)
+    }
+
+    private void MarkInitiative(int x, int y)
+    {
+        var ei = FindEnemyAt(x, y);
+        ei?.GetComponent<EnemyBehaviour>()?.MarkRevealInitiative();
+    }
+
+    private static EnemyInstance FindEnemyAt(int x, int y)
+    {
+        foreach (var ei in EnemyInstance.All)
+        {
+            if (ei == null || ei.IsDead) continue;
+            if (ei.GridX == x && ei.GridY == y) return ei;
+        }
+        return null;
     }
 }

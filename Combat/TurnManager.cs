@@ -180,11 +180,27 @@ public class TurnManager : MonoBehaviour
 
             var data = EnemyDatabase.Instance?.Get(ei.EnemyType);
             if (data == null) continue;
-            if (data.behavior != EnemyBehaviorType.Melee) continue;
+            // Melee, Ranged ET Flying entrent dans le combat tour par tour (Magic/Passive : plus tard)
+            if (data.behavior != EnemyBehaviorType.Melee
+                && data.behavior != EnemyBehaviorType.Ranged
+                && data.behavior != EnemyBehaviorType.FlyingMelee) continue;
 
-            int dist = Mathf.Abs(heroPos.x - ei.GridX)
-                     + Mathf.Abs(heroPos.y - ei.GridY);
-            if (dist > data.perceptionRadius) continue;
+            // Un ennemi encore CACHE (ex. pre-place sous un arbre) n entre pas en combat tant
+            // que sa case n est pas revelee. EXCEPTION volant : un volant n EXISTE (spawn) qu une
+            // fois revele ; ensuite il VOLE au-dessus des cases non revelees sans redevenir cache
+            // → on ne le retire JAMAIS du combat pour ca (sinon il gele sur une case non revelee).
+            if (data.behavior != EnemyBehaviorType.FlyingMelee
+                && !IsEnemyCellRevealed(ei)) continue;
+
+            // Perception selon le comportement : losange (Manhattan) pour melee/ranged, forme
+            // volante (carre Chebyshev a coins coupes) pour flying. C est le champ de vision.
+            // EXCEPTION : un ennemi marqué pour une ENQUÊTE (touché à distance hors perception)
+            // est admis même hors perception, le temps de jouer son unique tour d enquête.
+            var behPerc = ei.GetComponent<EnemyBehaviour>();
+            bool investigating = behPerc != null && behPerc.HasInvestigation;
+            if (!investigating && !EnemyBehaviour.InPerception(
+                    data.behavior, heroPos.x - ei.GridX, heroPos.y - ei.GridY,
+                    data.perceptionRadius)) continue;
 
             Log("Nouvel ennemi en combat : " + (data.displayName ?? ei.EnemyType.ToString()));
             _pendingNewEnemies.Add(ei);
@@ -194,26 +210,52 @@ public class TurnManager : MonoBehaviour
     private IEnumerator DelayedActivationCheck()
     {
         yield return null;
-        _pendingActivation = null;
 
-        if (_state != TurnState.Inactive) yield break;
-
-        if (!HasActiveEnemy())
+        // IMPORTANT : on GARDE _pendingActivation non-null pendant TOUT le check (jusqu au
+        // finally). OnHeroActionDone est ainsi bloque par son garde (_pendingActivation != null)
+        // et ne peut PAS reactiver le combat en parallele pendant qu on attend l idle du heros.
+        // C etait la cause du DOUBLE TIR a la revelation (OnHeroActionDone activait ET DAC
+        // activait). Plus besoin du flag _ignoreNextHeroAction : ce garde suffit.
+        try
         {
-            Log("Check activation → aucun ennemi melee actif");
-            yield break;
+            if (_state != TurnState.Inactive) yield break;
+
+            if (!HasActiveEnemy())
+            {
+                Log("Check activation → aucun ennemi actif");
+                yield break;
+            }
+
+            yield return StartCoroutine(WaitHeroFullyIdle());
+            if (_state != TurnState.Inactive) yield break; // re-check apres l attente
+
+            bool heroAdjacent = IsHeroAdjacentToActiveEnemy();
+            if (heroAdjacent) Log("Heros ADJACENT → ennemis jouent d abord");
+
+            // Initiative d eclaireur : si un ennemi ACTIF porte le marqueur (pose par
+            // ArcherWatcher), les ennemis jouent EN PREMIER ("!" + une attaque), meme a distance.
+            bool revealInitiative = AnyActiveEnemyHasRevealInitiative();
+            if (revealInitiative) Log("Initiative de revelation → ennemis jouent d abord");
+
+            // FLYING : un volant JOUE TOUJOURS a sa revelation ("!" + action complete), sans
+            // condition d eclaireur (c est un animal rapide qui fond sur le heros des qu il
+            // apparait). Sans ca, un volant revele non colle se contentait d alerter puis
+            // attendait le tour suivant → "parfois il ne reagit pas".
+            bool flyingReveal = AnyActiveEnemyIsFlying();
+            if (flyingReveal) Log("Volant revele → ennemis jouent d abord");
+
+            // Enquête : un ennemi touché à distance hors perception joue son tour « ! » d abord.
+            bool investigation = AnyActiveEnemyHasInvestigation();
+            if (investigation) Log("Enquête (touché hors perception) → ennemis jouent d abord");
+
+            yield return StartCoroutine(
+                ActivateCombatWithIndicators(
+                    enemyTurnFirst: heroAdjacent || revealInitiative || flyingReveal || investigation));
         }
-
-        yield return StartCoroutine(WaitHeroFullyIdle());
-
-        _ignoreNextHeroAction = true;
-        Log("Flag _ignoreNextHeroAction ACTIVE (revelation en cours)");
-
-        bool heroAdjacent = IsHeroAdjacentToActiveEnemy();
-        if (heroAdjacent) Log("Heros ADJACENT → ennemis jouent d abord");
-
-        yield return StartCoroutine(
-            ActivateCombatWithIndicators(enemyTurnFirst: heroAdjacent));
+        finally
+        {
+            _pendingActivation = null;
+        }
     }
 
     private IEnumerator ActivateCombatWithIndicators(bool enemyTurnFirst = false)
@@ -241,7 +283,7 @@ public class TurnManager : MonoBehaviour
                 _introducedEnemies.Add(ei);
 
                 var co = new List<Coroutine>();
-                co.Add(StartCoroutine(beh.ShowAlertIndicatorAndWait()));
+                co.Add(StartCoroutine(beh.ShowIntroIndicatorAndWait()));
                 co.Add(StartCoroutine(beh.PlayAlertPose()));
                 foreach (var c in co) yield return c;
 
@@ -304,31 +346,19 @@ public class TurnManager : MonoBehaviour
 
         RefreshActiveEnemies();
 
-        // Integrer les nouveaux ennemis reveles mid-combat
+        // Integrer les nouveaux ennemis reveles mid-combat : on les AJOUTE a l actif SANS
+        // montrer leur alerte ici. L alerte ("!") + l action se feront ENSEMBLE, un ennemi a
+        // la fois, dans la boucle plus bas (ordre du plus proche au plus lointain). On ne les
+        // marque donc PAS introduits ici → ils afficheront leur "!" juste avant d agir.
         if (_pendingNewEnemies.Count > 0)
         {
-            Log("Introduction de " + _pendingNewEnemies.Count + " nouvel(aux) ennemi(s)");
-
+            Log("Integration de " + _pendingNewEnemies.Count + " nouvel(aux) ennemi(s)");
             for (int p = 0; p < _pendingNewEnemies.Count; p++)
             {
                 var newEi = _pendingNewEnemies[p];
                 if (newEi == null || newEi.IsDead) continue;
-
-                var newBeh = newEi.GetComponent<EnemyBehaviour>();
-                if (newBeh != null)
-                {
-                    var co = new List<Coroutine>();
-                    co.Add(StartCoroutine(newBeh.ShowAlertIndicatorAndWait()));
-                    co.Add(StartCoroutine(newBeh.PlayAlertPose()));
-                    foreach (var c in co) yield return c;
-
-                    if (_transitionAlertToAttack > 0f)
-                        yield return new WaitForSeconds(_transitionAlertToAttack);
-                }
-
                 if (!_activeEnemies.Contains(newEi))
                     _activeEnemies.Add(newEi);
-                _introducedEnemies.Add(newEi);
             }
             _pendingNewEnemies.Clear();
         }
@@ -358,6 +388,21 @@ public class TurnManager : MonoBehaviour
         foreach (var ei in _activeEnemies)
             if (ei != null && !ei.IsDead) _previousActive.Add(ei);
 
+        // Ordre d action : du PLUS PROCHE au plus lointain (distance en cases / Chebyshev).
+        // Chaque ennemi fait son "!" + son action AVANT que le suivant commence (boucle ci-dessous).
+        _activeEnemies.RemoveAll(e => e == null || e.IsDead);
+        var heroSort = HeroController.Instance;
+        if (heroSort != null)
+        {
+            var hp = heroSort.GridPosition;
+            _activeEnemies.Sort((a, b) =>
+            {
+                int da = Mathf.Max(Mathf.Abs(hp.x - a.GridX), Mathf.Abs(hp.y - a.GridY));
+                int db = Mathf.Max(Mathf.Abs(hp.x - b.GridX), Mathf.Abs(hp.y - b.GridY));
+                return da.CompareTo(db);
+            });
+        }
+
         Log("Tour ennemi — " + _activeEnemies.Count + " ennemi(s)"
             + (playAlertFirst ? " (avec alerte)" : ""));
 
@@ -379,13 +424,15 @@ public class TurnManager : MonoBehaviour
             var beh = ei.GetComponent<EnemyBehaviour>();
             if (beh == null) continue;
 
-            // Alerte si pas encore introduit
-            if (playAlertFirst && !_introducedEnemies.Contains(ei))
+            // Alerte ("!") juste avant d agir, la PREMIERE fois que cet ennemi joue (qu il
+            // soit entre par initiative ou mid-combat). Alerte + action restent ensemble, un
+            // ennemi a la fois → jamais toutes les alertes puis toutes les actions.
+            if (!_introducedEnemies.Contains(ei))
             {
                 _introducedEnemies.Add(ei);
 
                 var alertCo = new List<Coroutine>();
-                alertCo.Add(StartCoroutine(beh.ShowAlertIndicatorAndWait()));
+                alertCo.Add(StartCoroutine(beh.ShowIntroIndicatorAndWait()));
                 alertCo.Add(StartCoroutine(beh.PlayAlertPose()));
                 foreach (var c in alertCo) yield return c;
 
@@ -396,6 +443,7 @@ public class TurnManager : MonoBehaviour
             CurrentAttacker = ei;
 
             yield return StartCoroutine(beh.TakeTurn());
+            beh.ConsumeRevealInitiative(); // l initiative de revelation est jouee → une seule fois
 
             yield return StartCoroutine(WaitEnemyActionDone(ei));
             yield return StartCoroutine(WaitHeroFlinchDone());
@@ -607,14 +655,78 @@ public class TurnManager : MonoBehaviour
 
             var data = EnemyDatabase.Instance?.Get(ei.EnemyType);
             if (data == null) continue;
-            if (data.behavior != EnemyBehaviorType.Melee) continue;
+            // Melee, Ranged ET Flying entrent dans le combat tour par tour (Magic/Passive : plus tard)
+            if (data.behavior != EnemyBehaviorType.Melee
+                && data.behavior != EnemyBehaviorType.Ranged
+                && data.behavior != EnemyBehaviorType.FlyingMelee) continue;
 
-            int dist = Mathf.Abs(heroPos.x - ei.GridX)
-                     + Mathf.Abs(heroPos.y - ei.GridY);
-            if (dist > data.perceptionRadius) continue;
+            // Un ennemi encore CACHE (ex. pre-place sous un arbre) n est pas actif tant que sa
+            // case n est pas revelee. EXCEPTION volant : il n existe qu une fois revele et vole
+            // ensuite au-dessus des cases non revelees → on ne le retire jamais pour ca (sinon il
+            // gele sur une case non revelee ; l ennemi cache DESSOUS, lui, n est pas encore spawn).
+            if (data.behavior != EnemyBehaviorType.FlyingMelee
+                && !IsEnemyCellRevealed(ei)) continue;
+
+            // Perception selon le comportement : losange (Manhattan) pour melee/ranged, forme
+            // volante (carre Chebyshev a coins coupes) pour flying. C est le champ de vision.
+            // EXCEPTION : un ennemi marqué pour une ENQUÊTE (touché à distance hors perception)
+            // est admis même hors perception, le temps de jouer son unique tour d enquête.
+            var behPerc = ei.GetComponent<EnemyBehaviour>();
+            bool investigating = behPerc != null && behPerc.HasInvestigation;
+            if (!investigating && !EnemyBehaviour.InPerception(
+                    data.behavior, heroPos.x - ei.GridX, heroPos.y - ei.GridY,
+                    data.perceptionRadius)) continue;
 
             _activeEnemies.Add(ei);
         }
+    }
+
+    /// <summary>Case de l ennemi revelee sur la grille active ? (hidden = pre-place sous arbre).</summary>
+    private bool IsEnemyCellRevealed(EnemyInstance ei)
+    {
+        var grid = ActiveGrid.Current;
+        if (grid == null) return true; // pas de grille exposee → ne pas bloquer
+        var cell = grid.GetCell(ei.GridX, ei.GridY);
+        return cell == null || cell.IsRevealed;
+    }
+
+    /// <summary>Au moins un ennemi ACTIF porte le marqueur d initiative de revelation
+    /// (pose par ArcherWatcher) ? → les ennemis jouent d abord ("!" + une attaque).</summary>
+    private bool AnyActiveEnemyHasRevealInitiative()
+    {
+        foreach (var ei in _activeEnemies)
+        {
+            if (ei == null || ei.IsDead) continue;
+            var beh = ei.GetComponent<EnemyBehaviour>();
+            if (beh != null && beh.HasRevealInitiative) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Au moins un ennemi ACTIF est un volant (FlyingMelee) ? → a la revelation,
+    /// les ennemis jouent d abord ("!" + action), sans condition d eclaireur.</summary>
+    private bool AnyActiveEnemyIsFlying()
+    {
+        foreach (var ei in _activeEnemies)
+        {
+            if (ei == null || ei.IsDead) continue;
+            var data = EnemyDatabase.Instance?.Get(ei.EnemyType);
+            if (data != null && data.behavior == EnemyBehaviorType.FlyingMelee) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Au moins un ennemi ACTIF porte un marqueur d ENQUÊTE (touché à distance hors
+    /// perception) ? → les ennemis jouent d abord pour enchaîner le tour d enquête.</summary>
+    private bool AnyActiveEnemyHasInvestigation()
+    {
+        foreach (var ei in _activeEnemies)
+        {
+            if (ei == null || ei.IsDead) continue;
+            var beh = ei.GetComponent<EnemyBehaviour>();
+            if (beh != null && beh.HasInvestigation) return true;
+        }
+        return false;
     }
 
     private bool HasActiveEnemy()

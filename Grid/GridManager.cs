@@ -105,19 +105,15 @@ public class GridManager : MonoBehaviour, IGridContext
     /// </summary>
     public Vector3 GridToWorld(int gx, int gy, float z = 0f)
     {
-        // Calcul entier pixel-perfect — indépendant des vues (maintenant dans MainGrid)
-        int stepPixels = Mathf.RoundToInt((_cellSize + _cellSpacing) * 16f);
-        return new Vector3((gx * stepPixels) / 16f, (gy * stepPixels) / 16f, z);
+        // Formule partagée (GridGeometry) : identique à l ancien calcul entier
+        // pixel-perfect. L arène utilise la même, pour un positionnement unifié.
+        return GridGeometry.CellToWorld(gx, gy, _cellSize, _cellSpacing, z);
     }
 
     /// <summary>IGridContext — convertit position monde en coordonnées grille surface.</summary>
     public Vector2Int WorldToGrid(Vector3 worldPos)
     {
-        float step = _cellSize + _cellSpacing;
-        if (step <= 0f) step = 1.05f;
-        return new Vector2Int(
-            Mathf.RoundToInt(worldPos.x / step),
-            Mathf.RoundToInt(worldPos.y / step));
+        return GridGeometry.WorldToCell(worldPos, _cellSize, _cellSpacing);
     }
 
     // Cases reservees par des systemes exterieurs (ferme, PNJ...)

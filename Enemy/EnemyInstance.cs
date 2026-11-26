@@ -59,7 +59,9 @@ public class EnemyInstance : MonoBehaviour,
 
     private CellContent _enemyType;
     private int _gridX, _gridY;
-    private int _maxHP, _currentHP;
+    // HP en DEMI-CŒURS (1 cœur = 2 demis), comme le héros. Permet aux flèches/javelots
+    // (et au futur) d infliger 0.5. Le mêlée convertit ses cœurs en demis (×2).
+    private int _maxHalves, _currentHalves;
     private Vector3 _originalPos;
     private Color _originalColor = Color.white;
     private SpriteRenderer _sr;
@@ -108,9 +110,12 @@ public class EnemyInstance : MonoBehaviour,
         _originalPos = transform.position;
     }
 
-    // Barre de vie
+    // Barre de vie — cœurs (si sprites assignés dans EnemyDatabase) ou barre legacy sinon
     private SpriteRenderer _healthBarBgRenderer;
     private SpriteRenderer _healthBarFillRenderer;
+    private SpriteRenderer[] _heartRenderers;
+    private bool _useHearts;
+    private Sprite _hFull, _hHalf, _hEmpty;
 
     // =========================================================================
     // Init
@@ -120,7 +125,10 @@ public class EnemyInstance : MonoBehaviour,
     {
         var go = new GameObject("NameLabel");
         go.transform.SetParent(transform, false);
-        go.transform.localPosition = new Vector3(0f, _labelOffsetY, -0.1f);
+        // Hauteur globale (EnemyDatabase) si dispo, sinon l offset par instance.
+        float labelY = EnemyDatabase.Instance != null
+            ? EnemyDatabase.Instance.enemyLabelHeight : _labelOffsetY;
+        go.transform.localPosition = new Vector3(0f, labelY, -0.1f);
 
         _nameLabel = go.AddComponent<TMPro.TextMeshPro>();
         _nameLabel.text = GetEnemyName();
@@ -142,7 +150,10 @@ public class EnemyInstance : MonoBehaviour,
     {
         if (_nameLabel == null) return;
         _nameLabel.text = GetEnemyName();
-        _nameLabel.transform.localPosition = new Vector3(0f, _labelOffsetY, -0.1f);
+        // Hauteur globale (EnemyDatabase) si dispo, sinon l offset par instance.
+        float labelY = EnemyDatabase.Instance != null
+            ? EnemyDatabase.Instance.enemyLabelHeight : _labelOffsetY;
+        _nameLabel.transform.localPosition = new Vector3(0f, labelY, -0.1f);
         _nameLabel.gameObject.SetActive(true);
     }
 
@@ -157,8 +168,8 @@ public class EnemyInstance : MonoBehaviour,
         _enemyType = enemyType;
         _gridX = gridX;
         _gridY = gridY;
-        _maxHP = GetMaxHP(enemyType);
-        _currentHP = _maxHP;
+        _maxHalves = GetMaxHP(enemyType) * 2;   // GetMaxHP = cœurs → demis
+        _currentHalves = _maxHalves;
         _originalPos = transform.position;
 
         _sr = GetComponent<SpriteRenderer>()
@@ -175,8 +186,8 @@ public class EnemyInstance : MonoBehaviour,
         var beh = GetComponent<EnemyBehaviour>();
         if (beh != null)
         {
-            if (enemyType == CellContent.Enemy_BanditArcher)
-                beh.SubscribeArcherEvents();
+            // L initiative a la revelation (eclaireur) est pilotee par ArcherWatcher +
+            // TurnManager (tour ennemi d abord). Rien a souscrire ici.
             beh.StartBehaviour();
         }
         else
@@ -272,18 +283,49 @@ public class EnemyInstance : MonoBehaviour,
     // Recoit une attaque du joueur
     // =========================================================================
 
-    public void ReceiveAttack(int dmg)
+    /// <summary>Attaque du héros en CŒURS entiers (mêlée). Convertie en demi-cœurs.</summary>
+    public void ReceiveAttack(int hearts)
     {
         if (_isDead) return;
-        StartCoroutine(PlayerAttackSequence(dmg));
+        StartCoroutine(PlayerAttackSequence(Mathf.Max(0, hearts) * 2));
+    }
+
+    /// <summary>Attaque du héros en DEMI-CŒURS (flèche/javelot, peut valoir 0.5 = 1 demi).</summary>
+    public void ReceiveAttackHalfHearts(int halfHearts)
+    {
+        if (_isDead) return;
+        StartCoroutine(PlayerAttackSequence(Mathf.Max(0, halfHearts)));
+    }
+
+    /// <summary>Tir à distance du héros. Si le héros est HORS de la perception de cet ennemi,
+    /// on pose un marqueur d ENQUÊTE (tour « ! » + fuir/enquêter) ; sinon comportement normal.
+    /// shotOrigin = case d où vient le tir (position du héros).</summary>
+    public void ReceiveRangedAttack(int halfHearts, Vector2Int shotOrigin)
+    {
+        if (_isDead) return;
+
+        var beh = GetComponent<EnemyBehaviour>();
+        var hero = HeroController.Instance;
+        if (beh != null && hero != null)
+        {
+            var data = EnemyDatabase.Instance?.Get(_enemyType);
+            int perc = data != null ? data.perceptionRadius : 3;
+            var behType = data != null ? data.behavior : EnemyBehaviorType.Melee;
+            int dx = hero.GridPosition.x - GridX;
+            int dy = hero.GridPosition.y - GridY;
+            if (!EnemyBehaviour.InPerception(behType, dx, dy, perc))
+                beh.MarkInvestigation(shotOrigin);
+        }
+
+        StartCoroutine(PlayerAttackSequence(Mathf.Max(0, halfHearts)));
     }
 
     /// Sequence de degats quand le heros attaque cet ennemi.
     /// v5  : pas de contre-attaque legacy quand TurnManager actif.
     /// v11 : HitShake + HitFlash en parallele, MAIS yieldees (attendre la fin).
     ///       Feedback visuel garanti pour TOUS les ennemis (crabe, ours, etc.)
-    
-    private IEnumerator PlayerAttackSequence(int dmg)
+
+    private IEnumerator PlayerAttackSequence(int dmgHalves)
     {
         _isAnimating = true;
         _isAttacking = true;
@@ -301,28 +343,15 @@ public class EnemyInstance : MonoBehaviour,
         // v11 : feedback visuel — flash + shake en parallele, mais attendus
         var flashCo = StartCoroutine(HitFlash());
         var shakeCo = StartCoroutine(HitShake());
-        TakeDamage(dmg);
+        TakeDamage(dmgHalves);
 
         // Attendre que le shake soit fini (le plus long des deux)
         yield return shakeCo;
 
-        if (!_isDead)
-        {
-            var tm = TurnManager.Instance;
-            if (tm != null && tm.IsActive)
-            {
-                Debug.Log("<color=#00AAFF>[EnemyInstance]</color> " + GetEnemyName()
-                    + " — contre-attaque legacy IGNOREE (TurnManager actif)");
-                yield return WaitCache.Get(0.15f);
-            }
-            else
-            {
-                yield return WaitCache.Get(_attackDelay);
-                var beh = GetComponent<EnemyBehaviour>();
-                if (beh != null)
-                    yield return StartCoroutine(beh.CounterAttack());
-            }
-        }
+        // PAS de contre-attaque automatique : un ennemi blessé (mêlée OU à distance) suit son
+        // comportement normal via le tour par tour (TakeTurn) — ex. un mêlée ne frappe qu au
+        // contact. L action du héros publie OnHeroActionComplete, ce qui active le combat et
+        // enchaîne le tour ennemi ; l ennemi réagit alors selon sa perception/ses règles.
 
         _isAnimating = false;
         _isAttacking = false;
@@ -342,24 +371,26 @@ public class EnemyInstance : MonoBehaviour,
         var ps = PlayerStats.Instance;
         if (ps == null || !ps.IsAlive) return;
 
-        int dmg = GetAttackDamage();
-        int defense = Equipment.Instance?.Defense ?? 0;
-        int finalDmg = Mathf.Max(0, dmg - defense);
+        // Degats en DEMI-COEURS (1 = 0.5 HP). Defense (en coeurs) convertie en demis.
+        int dmgHalves = GetAttackHalfHearts();
+        int defenseHalves = (Equipment.Instance?.Defense ?? 0) * 2;
+        int finalHalves = Mathf.Max(0, dmgHalves - defenseHalves);
 
         // ─── v13 FIX : publier TOUJOURS pour feedback visuel ───
-        // Meme si finalDmg=0 (defense totale), on publie pour que :
+        // Meme si finalHalves=0 (defense totale), on publie pour que :
         //  - HeroCombat joue l animation hurt (flinch)
         //  - HeartBarUI shake meme sans perte de PV
         //  - La notification s affiche
         EventBus.Publish(new OnPlayerDamaged
         {
-            Damage = finalDmg,
+            DamageHalfHearts = finalHalves,
+            Damage = finalHalves / 2,   // info legacy (ignoree par PlayerStats si DamageHalfHearts>0)
             CurrentHP = 0,
             MaxHP = 0
         });
 
-        string msg = finalDmg > 0
-            ? GetEnemyName() + " attaque ! -" + finalDmg + " PV"
+        string msg = finalHalves > 0
+            ? GetEnemyName() + " attaque ! -" + FormatHearts(finalHalves) + " PV"
             : GetEnemyName() + " attaque ! (bloque)";
 
         EventBus.Publish(new OnNotification
@@ -373,19 +404,19 @@ public class EnemyInstance : MonoBehaviour,
     // Degats et mort
     // =========================================================================
 
-    private void TakeDamage(int dmg)
+    private void TakeDamage(int dmgHalves)
     {
-        _currentHP = Mathf.Max(0, _currentHP - dmg);
-        UpdateHealthBar();
+        _currentHalves = Mathf.Max(0, _currentHalves - dmgHalves);
+        ShowHealthFlash();   // cœurs visibles un court instant au dégât, puis cachés (sauf hover)
 
         EventBus.Publish(new OnNotification
         {
-            Message = GetEnemyName() + " -" + dmg
-                    + " PV (" + _currentHP + "/" + _maxHP + ")",
+            Message = GetEnemyName() + " -" + FormatHearts(dmgHalves)
+                    + " PV (" + FormatHearts(_currentHalves) + "/" + (_maxHalves / 2) + ")",
             Type = NotificationType.Info
         });
 
-        if (_currentHP <= 0) Die();
+        if (_currentHalves <= 0) Die();
     }
 
     private void Die()
@@ -467,7 +498,7 @@ public class EnemyInstance : MonoBehaviour,
 
     /// Shake de recul quand l ennemi recoit des degats.
     /// v11 : amplitude augmentee pour meilleure lisibilite pixel art.
-   
+
     private IEnumerator HitShake()
     {
         var orig = _originalPos;
@@ -514,6 +545,10 @@ public class EnemyInstance : MonoBehaviour,
         if (_sr != null) _sr.color = Color.Lerp(_originalColor, Color.yellow, 0.3f);
         ShowLabel();
         ShowPerceptionOverlay();
+        // La barre de vie en cœurs n est visible qu au survol (et au flash de dégât).
+        _hovered = true;
+        RefreshHealthBar();
+        SetHealthBarVisible(true);
     }
 
     public void OnPointerExit(PointerEventData e)
@@ -522,17 +557,21 @@ public class EnemyInstance : MonoBehaviour,
             _sr.color = _originalColor;
         HideLabel();
         HidePerceptionOverlay();
+        _hovered = false;
+        if (_healthFlashCo == null) SetHealthBarVisible(false); // sinon le flash cachera à sa fin
     }
 
-    /// Affiche un overlay rouge semi-transparent sur les cases
-    /// dans le rayon de perception de l ennemi (Manhattan distance).
-    /// Utilise perceptionFogColor de EnemyDatabase.
+    /// Affiche un overlay rouge semi-transparent sur les cases dans le rayon de perception
+    /// de l ennemi. La FORME depend du comportement (meme regle que l IA, via
+    /// EnemyBehaviour.InPerception) : losange Manhattan pour melee/ranged, carre Chebyshev
+    /// a coins coupes pour FlyingMelee. Utilise perceptionFogColor de EnemyDatabase.
     private void ShowPerceptionOverlay()
     {
         HidePerceptionOverlay();
 
         var data = EnemyDatabase.Instance?.Get(EnemyType);
         int radius = data?.perceptionRadius ?? 3;
+        EnemyBehaviorType behavior = data?.behavior ?? EnemyBehaviorType.Melee;
         Color overlayColor = data?.perceptionFogColor
             ?? new Color(1f, 0f, 0f, 0.15f);
 
@@ -579,9 +618,9 @@ public class EnemyInstance : MonoBehaviour,
         {
             for (int dy = -radius; dy <= radius; dy++)
             {
-                int manhattan = Mathf.Abs(dx) + Mathf.Abs(dy);
-                if (manhattan > radius) continue;
                 if (dx == 0 && dy == 0) continue;
+                // Meme forme que l IA : losange (melee/ranged) ou carre a coins coupes (flying).
+                if (!EnemyBehaviour.InPerception(behavior, dx, dy, radius)) continue;
 
                 int cx = centerX + dx;
                 int cy = centerY + dy;
@@ -631,14 +670,56 @@ public class EnemyInstance : MonoBehaviour,
 
     private void SetupHealthBar()
     {
+        // Mode cœurs si les sprites globaux sont assignés (EnemyDatabase), sinon barre legacy.
+        var db = EnemyDatabase.Instance;
+        _hFull = db != null ? db.heartFull : null;
+        _hHalf = db != null ? db.heartHalf : null;
+        _hEmpty = db != null ? db.heartEmpty : null;
+        _useHearts = (_hFull != null && _hEmpty != null);
+
+        if (_useHearts) SetupHeartBar(db);
+        else SetupFillBar();
+
+        SetHealthBarVisible(false);
+    }
+
+    /// Rangée de petits cœurs au-dessus de l ennemi (mêmes sprites que la HP bar du héros).
+    private void SetupHeartBar(EnemyDatabase db)
+    {
         float cs = GridManager.Instance?.CellStep ?? 1.05f;
+        float barY = cs * (db != null ? db.enemyHeartHeight : 0.52f);
+        int hearts = Mathf.Max(1, _maxHalves / 2);
+        float size = cs * (db != null ? db.enemyHeartSize : 0.16f);
+        float spacing = size * 1.02f;                   // légèrement espacés
+        float totalW = spacing * (hearts - 1);
+        float startX = -totalW * 0.5f;                  // rangée centrée
+
+        _heartRenderers = new SpriteRenderer[hearts];
+        for (int i = 0; i < hearts; i++)
+        {
+            var go = new GameObject("Heart_" + i);
+            go.transform.SetParent(transform, false);
+            go.transform.localPosition = new Vector3(startX + spacing * i, barY, -0.03f);
+            go.transform.localScale = new Vector3(size, size, 1f);
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = _hFull;
+            sr.sortingLayerName = "CellContent";
+            sr.sortingOrder = 12;
+            _heartRenderers[i] = sr;
+        }
+    }
+
+    /// Barre verte legacy (fallback si les sprites cœur ne sont pas assignés).
+    private void SetupFillBar()
+    {
+        float cs = GridManager.Instance?.CellStep ?? 1.05f;
+        float barY = cs * (EnemyDatabase.Instance != null ? EnemyDatabase.Instance.enemyHeartHeight : 0.52f);
         float barW = cs * 0.85f;
         float barH = cs * 0.08f;
 
-        // Fond
         var bgGO = new GameObject("HealthBarBG");
         bgGO.transform.SetParent(transform, false);
-        bgGO.transform.localPosition = new Vector3(0f, cs * 0.52f, -0.02f);
+        bgGO.transform.localPosition = new Vector3(0f, barY, -0.02f);
         bgGO.transform.localScale = new Vector3(barW, barH, 1f);
         _healthBarBgRenderer = bgGO.AddComponent<SpriteRenderer>();
         _healthBarBgRenderer.sprite = GetWhiteSprite();
@@ -646,10 +727,9 @@ public class EnemyInstance : MonoBehaviour,
         _healthBarBgRenderer.sortingLayerName = "CellContent";
         _healthBarBgRenderer.sortingOrder = 11;
 
-        // Remplissage - ancre a gauche
         var fillGO = new GameObject("HealthBarFill");
         fillGO.transform.SetParent(transform, false);
-        fillGO.transform.localPosition = new Vector3(0f, cs * 0.52f, -0.03f);
+        fillGO.transform.localPosition = new Vector3(0f, barY, -0.03f);
         fillGO.transform.localScale = new Vector3(barW, barH * 0.75f, 1f);
         _healthBarFillRenderer = fillGO.AddComponent<SpriteRenderer>();
         _healthBarFillRenderer.sprite = GetWhiteSprite();
@@ -658,35 +738,71 @@ public class EnemyInstance : MonoBehaviour,
         _healthBarFillRenderer.sortingOrder = 12;
 
         _barFullWidth = barW;
-        SetHealthBarVisible(false);
     }
 
     private float _barFullWidth = 1f;
 
-    private void UpdateHealthBar()
+    // Met à jour les SPRITES/remplissage sans toucher la VISIBILITÉ (pilotée par hover/flash).
+    private void RefreshHealthBar()
     {
-        if (_healthBarFillRenderer == null) return;
-        float ratio = (float)_currentHP / _maxHP;
+        if (_useHearts)
+        {
+            if (_heartRenderers == null) return;
+            // Cœur n°i : reste = demis − 2i → ≥2 plein, ==1 demi, ≤0 vide.
+            for (int i = 0; i < _heartRenderers.Length; i++)
+            {
+                if (_heartRenderers[i] == null) continue;
+                int reste = _currentHalves - (2 * i);
+                _heartRenderers[i].sprite =
+                    reste >= 2 ? _hFull
+                  : reste == 1 ? (_hHalf != null ? _hHalf : _hFull)
+                  : _hEmpty;
+            }
+            return;
+        }
 
-        // Reduire la largeur de la barre fill en gardant l ancrage gauche
+        // Fallback barre legacy
+        if (_healthBarFillRenderer == null) return;
+        float ratio = _maxHalves > 0 ? (float)_currentHalves / _maxHalves : 0f;
         var s = _healthBarFillRenderer.transform.localScale;
         _healthBarFillRenderer.transform.localScale =
             new Vector3(_barFullWidth * ratio, s.y, s.z);
-
-        // Decaler pour rester ancre a gauche
         float cs = GridManager.Instance?.CellStep ?? 1.05f;
+        float barY = cs * (EnemyDatabase.Instance != null ? EnemyDatabase.Instance.enemyHeartHeight : 0.52f);
         _healthBarFillRenderer.transform.localPosition = new Vector3(
-            _barFullWidth * (ratio - 1f) * 0.5f,
-            cs * 0.52f, -0.03f);
-
+            _barFullWidth * (ratio - 1f) * 0.5f, barY, -0.03f);
         _healthBarFillRenderer.color = Color.Lerp(Color.red, Color.green, ratio);
+    }
+
+    // Visibilité de la barre de vie : cachée par défaut, montrée au HOVER et brièvement
+    // à chaque dégât reçu (flash), puis re-cachée si on ne survole pas.
+    private bool _hovered;
+    private Coroutine _healthFlashCo;
+
+    private void ShowHealthFlash()
+    {
+        RefreshHealthBar();
         SetHealthBarVisible(true);
+        if (_healthFlashCo != null) StopCoroutine(_healthFlashCo);
+        _healthFlashCo = StartCoroutine(HealthFlashRoutine());
+    }
+
+    private IEnumerator HealthFlashRoutine()
+    {
+        float dur = EnemyDatabase.Instance != null
+            ? EnemyDatabase.Instance.enemyHeartDamageFlash : 1.2f;
+        yield return WaitCache.Get(dur);
+        _healthFlashCo = null;
+        if (!_hovered) SetHealthBarVisible(false); // on garde affiché tant qu on survole
     }
 
     private void SetHealthBarVisible(bool v)
     {
         if (_healthBarBgRenderer != null) _healthBarBgRenderer.enabled = v;
         if (_healthBarFillRenderer != null) _healthBarFillRenderer.enabled = v;
+        if (_heartRenderers != null)
+            foreach (var h in _heartRenderers)
+                if (h != null) h.enabled = v;
     }
 
     // Sprite blanc partage — cree une seule fois pour TOUS les ennemis
@@ -739,6 +855,27 @@ public class EnemyInstance : MonoBehaviour,
             CellContent.Enemy_GoblinMasse => 8,
             _ => 1
         };
+    }
+
+    /// <summary>Degats d attaque en DEMI-COEURS (1 = 0.5 HP). Priorite au champ
+    /// attackDamageHearts (coeurs, pas de 0.5) ; sinon on retombe sur attackDmg (coeurs) x2.
+    /// Minimum 1 demi des que l ennemi inflige quelque chose (pas d attaque a 0).</summary>
+    private int GetAttackHalfHearts()
+    {
+        var data = EnemyDatabase.Instance?.Get(_enemyType);
+        if (data != null)
+        {
+            if (data.attackDamageHearts > 0f)
+                return Mathf.Max(1, Mathf.RoundToInt(data.attackDamageHearts * 2f));
+            return Mathf.Max(1, data.attackDmg) * 2;
+        }
+        return Mathf.Max(1, GetAttackDamage()) * 2; // fallback legacy (coeurs) → demis
+    }
+
+    /// <summary>Formate des demi-coeurs en coeurs lisibles : 1→"0.5", 2→"1", 3→"1.5".</summary>
+    private static string FormatHearts(int halves)
+    {
+        return (halves / 2f).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private int GetXPValue()
