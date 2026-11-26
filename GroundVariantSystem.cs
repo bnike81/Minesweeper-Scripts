@@ -142,14 +142,36 @@ public class GroundVariantSystem : MonoBehaviour
         Debug.Log("<color=#88FF44>[GroundVariant]</color> seed=" + seed);
     }
 
+    // ── Grille source (aventure ou arène) ──────────────────────────────────────
+
+    /// <summary>
+    /// Grille sur laquelle calculer les variantes : la grille ACTIVE.
+    /// En arène (mode stage), c est l ArenaGrid — sinon les distances aux cases
+    /// cachées seraient calculées sur la grille d aventure et les variantes qui
+    /// dépendent de la distance (prairie fleurie en forêt, sable graminé en plage)
+    /// ne sortiraient jamais. En aventure, ArenaGrid.Instance est null : on garde
+    /// GridManager, comportement inchangé.
+    /// </summary>
+    private bool ResolveGrid(out Cell[,] grid, out int w, out int h)
+    {
+        var ag = ArenaGrid.Instance;
+        if (ag != null && ag.IsBuilt)
+        {
+            var g = ag.GetGrid();
+            if (g != null) { grid = g; w = ag.Width; h = ag.Height; return true; }
+        }
+        var gm = GridManager.Instance;
+        if (gm != null && gm.Grid != null) { grid = gm.Grid; w = gm.Width; h = gm.Height; return true; }
+        grid = null; w = 0; h = 0; return false;
+    }
+
     // ── API FORÊT ─────────────────────────────────────────────────────────────
 
     public Sprite GetGroundSprite(int x, int y)
     {
         if (_forestCache.TryGetValue((x, y), out var c)) return c;
-        var gm = GridManager.Instance;
-        if (gm == null || gm.Grid == null) return _prairieSprite;
-        int dist = DistToHiddenForest(gm.Grid, x, y, gm.Width, gm.Height);
+        if (!ResolveGrid(out var grid, out int gw, out int gh)) return _prairieSprite;
+        int dist = DistToHiddenForest(grid, x, y, gw, gh);
         float perlin = Perlin(x, y);
         float roll = Roll();
         var result = ChooseForest(dist, perlin, roll);
@@ -179,9 +201,8 @@ public class GroundVariantSystem : MonoBehaviour
     public Sprite GetBeachGroundSprite(int x, int y)
     {
         if (_beachCache.TryGetValue((x, y), out var c)) return c;
-        var gm = GridManager.Instance;
-        if (gm == null || gm.Grid == null) return _beachPackedSand;
-        int dist = DistToHiddenBeach(gm.Grid, x, y, gm.Width, gm.Height);
+        if (!ResolveGrid(out var grid, out int gw, out int gh)) return _beachPackedSand;
+        int dist = DistToHiddenBeach(grid, x, y, gw, gh);
         float perlin = Perlin(x, y);
         float roll = Roll();
         var result = ChooseBeach(dist, perlin, roll, x, y);

@@ -84,16 +84,19 @@ public class HUDView : MonoBehaviour
                 Mathf.InverseLerp(0, _hpLowThreshold, stats.HPPercent));
         }
         if (_hpText != null &&
-            (stats.CurrentHP != _lastHP || stats.MaxHP != _lastMaxHP))
+            (stats.CurrentHalves != _lastHalves || stats.MaxHP != _lastMaxHP))
         {
-            _lastHP = stats.CurrentHP;
+            _lastHalves = stats.CurrentHalves;
             _lastMaxHP = stats.MaxHP;
-            _hpText.SetText("{0} / {1}", stats.CurrentHP, stats.MaxHP);
+            // Cœurs avec demi : "3.5 / 5". Max toujours entier.
+            string cur = (stats.CurrentHalves / 2f)
+                .ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+            _hpText.SetText(cur + " / " + stats.MaxHP);
         }
     }
 
-    // Caches pour éviter les allocations string inutiles
-    private int _lastHP = -1, _lastMaxHP = -1;
+    // Caches pour éviter les allocations string inutiles (HP suivi en demi-cœurs)
+    private int _lastHalves = -1, _lastMaxHP = -1;
     private int _lastXP = -1, _lastXPNext = -1;
     private int _lastLevel = -1;
     private int _lastFlags = -1;

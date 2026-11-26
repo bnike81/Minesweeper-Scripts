@@ -103,6 +103,9 @@ public class LootSystem : MonoBehaviour
 
     private void OnCellsRevealed(OnCellsRevealed evt)
     {
+        // Pas de butin en mode arène/stage : la grille active y est une ArenaGrid.
+        if (ArenaGrid.Instance != null) return;
+
         if (_rng == null) _rng = new System.Random();
         var gm = GridManager.Instance;
         if (gm == null) return;

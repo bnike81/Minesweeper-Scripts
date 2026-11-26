@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.UI;
 using System.Collections;
 using System.Collections.Generic;
@@ -14,6 +14,8 @@ public class HeartBarUI : MonoBehaviour
 
     [Header("=== Sprites ===")]
     [SerializeField] private Sprite _heartFull;
+    [Tooltip("Sprite demi-cœur : affiché quand il reste exactement un demi sur ce cœur")]
+    [SerializeField] private Sprite _heartHalf;
     [SerializeField] private Sprite _heartEmpty;
 
     [Header("=== Prefab Coeur ===")]
@@ -41,8 +43,8 @@ public class HeartBarUI : MonoBehaviour
     // -------------------------------------------------------------------------
 
     private List<Image> _hearts = new List<Image>();
-    private int _displayedHP = 0;
-    private int _displayedMax = 0;
+    private int _displayedHalves = 0;   // demi-cœurs actuellement affichés (vérité = PlayerStats)
+    private int _displayedMax = 0;      // nombre de cœurs (images instanciées)
     private RectTransform _barRect;
 
     // -------------------------------------------------------------------------
@@ -103,17 +105,14 @@ public class HeartBarUI : MonoBehaviour
         var ps = PlayerStats.Instance;
         if (ps == null) return;
 
-        int oldHP = _displayedHP;
-        // Source unique de verite : PlayerStats
-        int realHP = ps.CurrentHP;
-        _displayedHP = realHP;
+        // Source unique de verite : PlayerStats (en demi-cœurs)
+        _displayedHalves = ps.CurrentHalves;
 
         UpdateHearts();
 
-        // Shake seulement si vraie perte
-        int lost = oldHP - realHP;
-        if (lost > 0)
-            StartCoroutine(LossAnimation(lost));
+        // Un event de degats = un coup recu (meme bloque) → on secoue la barre pour le feedback.
+        // (LossAnimation secoue toute la barre ; le parametre n influe pas sur le shake.)
+        StartCoroutine(LossAnimation(1));
     }
 
     private void OnHealed(OnPlayerHealed evt)
@@ -121,12 +120,14 @@ public class HeartBarUI : MonoBehaviour
         var ps = PlayerStats.Instance;
         if (ps == null) return;
 
-        int oldHP = _displayedHP;
-        _displayedHP = ps.CurrentHP;
+        int oldHalves = _displayedHalves;
+        _displayedHalves = ps.CurrentHalves;
         UpdateHearts();
 
-        if (_displayedHP > oldHP)
-            StartCoroutine(GainAnimation(_displayedHP - oldHP));
+        // Pulse sur les cœurs regagnes (approx : nombre de cœurs entiers gagnes, au moins 1).
+        int gainedHalves = _displayedHalves - oldHalves;
+        if (gainedHalves > 0)
+            StartCoroutine(GainAnimation(Mathf.Max(1, gainedHalves / 2)));
     }
 
     private void OnLevelUp(OnLevelUp evt)
@@ -143,12 +144,12 @@ public class HeartBarUI : MonoBehaviour
         var ps = PlayerStats.Instance;
         if (ps == null) return;
 
-        int newMax = ps.MaxHP;
-        int newHP = ps.CurrentHP;
+        int newMax = ps.MaxHP;            // nombre de cœurs (le max est toujours entier)
+        int newHalves = ps.CurrentHalves; // demi-cœurs actuels
 
         bool needRebuild = newMax != _displayedMax;
         _displayedMax = newMax;
-        _displayedHP = newHP;  // Synchronise toujours
+        _displayedHalves = newHalves;  // Synchronise toujours
 
         if (needRebuild) RebuildHearts();
         else UpdateHearts();
@@ -193,10 +194,19 @@ public class HeartBarUI : MonoBehaviour
 
     private void UpdateHearts()
     {
+        // Pour le cœur n°i (de gauche), demi-cœurs qui lui restent = clamp(halves - 2i, 0..2).
+        //   2 → plein · 1 → demi (sprite demi-cœur) · 0 → vide.
+        // Reproduit la règle demandée : perdre un demi vide le demi courant puis entame le
+        // cœur suivant ; au dernier demi, tout coup amène la jauge à 0 → mort (gérée côté stats).
         for (int i = 0; i < _hearts.Count; i++)
         {
             if (_hearts[i] == null) continue;
-            _hearts[i].sprite = i < _displayedHP ? _heartFull : _heartEmpty;
+
+            int reste = _displayedHalves - (2 * i);
+            Sprite s = reste >= 2 ? _heartFull
+                     : reste == 1 ? (_heartHalf != null ? _heartHalf : _heartFull)
+                     : _heartEmpty;
+            _hearts[i].sprite = s;
         }
     }
 
@@ -207,8 +217,10 @@ public class HeartBarUI : MonoBehaviour
     /// <summary>Anime les coeurs regagnes (agrandissement)</summary>
     private IEnumerator GainAnimation(int count)
     {
-        int startIdx = _displayedHP - count;
-        for (int i = startIdx; i < Mathf.Min(_displayedHP, _hearts.Count); i++)
+        // Cœurs non vides actuellement (dernier cœur partiel inclus).
+        int nonEmpty = Mathf.CeilToInt(_displayedHalves / 2f);
+        int startIdx = nonEmpty - count;
+        for (int i = startIdx; i < Mathf.Min(nonEmpty, _hearts.Count); i++)
         {
             if (i >= 0 && i < _hearts.Count && _hearts[i] != null)
                 StartCoroutine(HeartGainPulse(_hearts[i].rectTransform));

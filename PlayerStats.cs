@@ -11,10 +11,10 @@ public class PlayerStats : MonoBehaviour
 
     // ─── Inspector ────────────────────────────────────────────────────────────
     [Header("═══ Stats de Base ═══")]
-    [Tooltip("PV maximaux de départ")]
+    [Tooltip("PV maximaux de départ, en CŒURS entiers (stocké en demi-cœurs : ×2)")]
     [SerializeField] private int _maxHP = 5;
 
-    [Tooltip("PV actuels au démarrage (0 = max)")]
+    [Tooltip("PV actuels au démarrage, en CŒURS (0 = max)")]
     [SerializeField] private int _startHP = 0;
 
     [Header("═══ XP & Niveaux ═══")]
@@ -27,24 +27,32 @@ public class PlayerStats : MonoBehaviour
     [SerializeField] private int _maxLevel = 10;
 
     [Header("═══ État Courant (Lecture seule) ═══")]
-    [SerializeField, ReadOnly] private int _currentHP;
-    [SerializeField, ReadOnly] private int _currentMaxHP;
+    // Vérité HP = DEMI-CŒURS (1 cœur = 2 demis). Tout l interne compte en demis ;
+    // on ne reconvertit en cœurs qu a l affichage (barre + texte).
+    [SerializeField, ReadOnly] private int _currentHalves;
+    [SerializeField, ReadOnly] private int _currentMaxHalves;
     [SerializeField, ReadOnly] private int _currentXP;
     [SerializeField, ReadOnly] private int _currentLevel;
     [SerializeField, ReadOnly] private int _xpToNextLevel;
-    [SerializeField, ReadOnly] private int _totalDamageTaken;
+    [SerializeField, ReadOnly] private int _totalDamageTakenHalves;
     [SerializeField, ReadOnly] private int _flagsAvailable;
     [SerializeField, ReadOnly] private int _bonusFlags;
 
     // ─── Propriétés ───────────────────────────────────────────────────────────
-    public int CurrentHP => _currentHP;
-    public int MaxHP => _currentMaxHP;
+    // Vérité en demi-cœurs
+    public int CurrentHalves => _currentHalves;
+    public int MaxHalves => _currentMaxHalves;
+    // Cœurs entiers (le max est toujours entier ; CurrentHP = cœurs PLEINS, arrondi bas)
+    public int MaxHP => _currentMaxHalves / 2;
+    public int CurrentHP => _currentHalves / 2;
+    public bool HasHalfHeart => (_currentHalves % 2) == 1;      // un demi-cœur en cours ?
+    public float CurrentHearts => _currentHalves / 2f;          // ex. 3.5 — pour l affichage
     public int CurrentXP => _currentXP;
     public int CurrentLevel => _currentLevel;
     public int XPToNextLevel => _xpToNextLevel;
     public int FlagsAvailable => _flagsAvailable;
-    public bool IsAlive => _currentHP > 0;
-    public float HPPercent => _currentMaxHP > 0 ? (float)_currentHP / _currentMaxHP : 0f;
+    public bool IsAlive => _currentHalves > 0;
+    public float HPPercent => _currentMaxHalves > 0 ? (float)_currentHalves / _currentMaxHalves : 0f;
     public float XPPercent => _xpToNextLevel > 0 ? (float)_currentXP / _xpToNextLevel : 1f;
 
     // ─── Lifecycle ────────────────────────────────────────────────────────────
@@ -77,11 +85,12 @@ public class PlayerStats : MonoBehaviour
 
     public void ResetStats()
     {
-        _currentMaxHP = _maxHP;
-        _currentHP = _startHP > 0 ? Mathf.Min(_startHP, _maxHP) : _maxHP;
+        _currentMaxHalves = _maxHP * 2;
+        int startHearts = _startHP > 0 ? Mathf.Min(_startHP, _maxHP) : _maxHP;
+        _currentHalves = startHearts * 2;
         _currentXP = 0;
         _currentLevel = 1;
-        _totalDamageTaken = 0;
+        _totalDamageTakenHalves = 0;
 
         // Mode Debug — appliquer XP exponent dev
         var gmc = GameModeConfig.Instance;
@@ -102,18 +111,31 @@ public class PlayerStats : MonoBehaviour
         // Ignore les events deja traites (HP reel fourni = nos HP actuels)
         if (evt.CurrentHP > 0 && evt.MaxHP > 0) return;
 
-        _currentHP = Mathf.Max(0, _currentHP - evt.Damage);
-        _totalDamageTaken += evt.Damage;
+        // Degats en DEMI-COEURS : priorite au champ demi, sinon on retombe sur Damage (coeurs) x2.
+        int dmgHalves = evt.DamageHalfHearts > 0 ? evt.DamageHalfHearts : evt.Damage * 2;
 
-        EventBus.Publish(new OnNotification
+        _currentHalves = Mathf.Max(0, _currentHalves - dmgHalves);
+        _totalDamageTakenHalves += dmgHalves;
+
+        if (dmgHalves > 0)
         {
-            Message = "-" + evt.Damage + " PV",
-            Type = NotificationType.Damage
-        });
+            EventBus.Publish(new OnNotification
+            {
+                Message = "-" + FormatHearts(dmgHalves) + " PV",
+                Type = NotificationType.Damage
+            });
+        }
 
-
-        if (_currentHP <= 0) TriggerDeath();
+        // Mort des que la jauge atteint 0 demi (dernier demi-coeur + n importe quel coup → mort).
+        if (_currentHalves <= 0) TriggerDeath();
         else EventBus.Publish(new OnHUDRefreshRequest());
+    }
+
+    /// <summary>Formate un nombre de demi-coeurs en coeurs lisibles : 1→"0.5", 2→"1", 3→"1.5".
+    /// Culture invariante (point decimal) pour rester stable quelle que soit la langue.</summary>
+    private static string FormatHearts(int halves)
+    {
+        return (halves / 2f).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
     }
 
     // ─── Soins ────────────────────────────────────────────────────────────────
@@ -121,40 +143,44 @@ public class PlayerStats : MonoBehaviour
     {
         if (!IsAlive) return;
 
-        int oldHP = _currentHP;
-        _currentHP = Mathf.Min(_currentMaxHP, _currentHP + evt.Amount);
-        int actualHeal = _currentHP - oldHP;
+        // evt.Amount est en COEURS → converti en demis. (Guard : si l event porte deja le HP
+        // reel, c est notre propre re-broadcast d affichage, on ne re-soigne pas.)
+        if (evt.CurrentHP > 0 && evt.MaxHP > 0) return;
 
-        if (actualHeal > 0)
+        int oldHalves = _currentHalves;
+        _currentHalves = Mathf.Min(_currentMaxHalves, _currentHalves + evt.Amount * 2);
+        int actualHalves = _currentHalves - oldHalves;
+
+        if (actualHalves > 0)
         {
             EventBus.Publish(new OnPlayerHealed
             {
-                Amount = actualHeal,
-                CurrentHP = _currentHP,
-                MaxHP = _currentMaxHP
+                Amount = actualHalves / 2,
+                CurrentHP = _currentHalves,   // >0 → marque l event comme deja traite
+                MaxHP = _currentMaxHalves
             });
             EventBus.Publish(new OnNotification
             {
-                Message = $"+{actualHeal} PV",
+                Message = "+" + FormatHearts(actualHalves) + " PV",
                 Type = NotificationType.Item
             });
             EventBus.Publish(new OnHUDRefreshRequest());
         }
     }
 
-    public void Heal(int amount)
+    public void Heal(int amountHearts)
     {
-        if (amount <= 0) return;
-        int oldHP = _currentHP;
-        _currentHP = Mathf.Min(_currentMaxHP, _currentHP + amount);
-        int actual = _currentHP - oldHP;
-        if (actual <= 0) return;
+        if (amountHearts <= 0) return;
+        int oldHalves = _currentHalves;
+        _currentHalves = Mathf.Min(_currentMaxHalves, _currentHalves + amountHearts * 2);
+        int actualHalves = _currentHalves - oldHalves;
+        if (actualHalves <= 0) return;
 
         EventBus.Publish(new OnPlayerHealed
         {
-            Amount = actual,
-            CurrentHP = _currentHP,
-            MaxHP = _currentMaxHP
+            Amount = actualHalves / 2,
+            CurrentHP = _currentHalves,       // >0 → deja traite (pas de double soin via OnHealed)
+            MaxHP = _currentMaxHalves
         });
         EventBus.Publish(new OnHUDRefreshRequest());
     }
@@ -166,10 +192,10 @@ public class PlayerStats : MonoBehaviour
         EventBus.Publish(new OnHUDRefreshRequest());
     }
 
-    public void IncreaseMaxHP(int amount)
+    public void IncreaseMaxHP(int amountHearts)
     {
-        _currentMaxHP += amount;
-        _currentHP += amount; // Soin en prime pour la fontaine
+        _currentMaxHalves += amountHearts * 2;
+        _currentHalves += amountHearts * 2; // Soin en prime pour la fontaine (coeurs entiers)
         EventBus.Publish(new OnHUDRefreshRequest());
     }
 
@@ -254,11 +280,15 @@ public class PlayerStats : MonoBehaviour
     }
 
     // ─── Debug ────────────────────────────────────────────────────────────────
-    [ContextMenu("Test: Infliger 1 dégât")]
+    [ContextMenu("Test: Infliger 1 cœur")]
     private void DebugDamage()
-        => EventBus.Publish(new OnPlayerDamaged { Damage = 1, CurrentHP = _currentHP, MaxHP = _currentMaxHP });
+        => EventBus.Publish(new OnPlayerDamaged { Damage = 1, CurrentHP = 0, MaxHP = 0 });
 
-    [ContextMenu("Test: Soigner 1 PV")]
+    [ContextMenu("Test: Infliger 1 demi-cœur")]
+    private void DebugDamageHalf()
+        => EventBus.Publish(new OnPlayerDamaged { DamageHalfHearts = 1, CurrentHP = 0, MaxHP = 0 });
+
+    [ContextMenu("Test: Soigner 1 cœur")]
     private void DebugHeal() => Heal(1);
 
     [ContextMenu("Test: +20 XP")]

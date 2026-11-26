@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 using System.Collections;
@@ -34,10 +34,15 @@ public class InventoryUI : MonoBehaviour
     [Header("=== Boutons Colonne ===")]
     [SerializeField] private Button _btnBackpack;
     [SerializeField] private Button _btnPurse;
+    [Tooltip("Bouton ARME : pour l instant un clic fait défiler épée → arc → javelot " +
+             "(même action que la touche E). Plus tard : vrai inventaire d armes.")]
+    [SerializeField] private Button _btnWeapon;
 
     [Header("=== Sprites ===")]
     [SerializeField] private Sprite _spriteBackpack;
     [SerializeField] private Sprite _spritePurse;
+    [Tooltip("Icône fixe du bouton arme (optionnel).")]
+    [SerializeField] private Sprite _spriteWeapon;
 
     [Header("=== Animation Deploiement ===")]
     [Tooltip("Duree d'animation d'ouverture/fermeture en secondes")]
@@ -83,6 +88,17 @@ public class InventoryUI : MonoBehaviour
         // Boutons
         _btnBackpack?.onClick.AddListener(ToggleInventory);
         _btnPurse?.onClick.AddListener(TogglePurse);
+
+        // Bouton arme : fait défiler épée → arc → javelot (même action que la touche E).
+        if (_btnWeapon != null)
+        {
+            _btnWeapon.onClick.AddListener(SwitchWeapon);
+            if (_spriteWeapon != null)
+            {
+                var img = _btnWeapon.GetComponent<Image>();
+                if (img != null) img.sprite = _spriteWeapon;
+            }
+        }
 
         // Creer les slots
         BuildSlots();
@@ -191,6 +207,13 @@ public class InventoryUI : MonoBehaviour
         _panelOpen = !_panelOpen;
         StopAllCoroutines();
         StartCoroutine(AnimatePanel(_panelOpen));
+    }
+
+    /// <summary>Bouton arme : fait défiler l arme du héros (épée → arc → javelot). Le switch
+    /// n agit qu au tour du héros avant d agir (garde côté HeroCombat).</summary>
+    public void SwitchWeapon()
+    {
+        HeroCombat.Instance?.SwitchWeapon();
     }
 
     public void TogglePurse()
