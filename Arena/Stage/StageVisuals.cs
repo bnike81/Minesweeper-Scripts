@@ -29,6 +29,10 @@ using UnityEngine;
 /// </summary>
 public class StageVisuals : MonoBehaviour
 {
+    /// <summary>Instance active du stage courant (une seule arene a la fois).
+    /// Utilisee par EnemyRoamingSystem pour le shake d'arbre en arene.</summary>
+    public static StageVisuals Instance { get; private set; }
+
     private ArenaGrid _grid;
     private BiomeDatabase _biomeDb;
     private ArenaEnemyPlacer _placer;
@@ -80,6 +84,7 @@ public class StageVisuals : MonoBehaviour
     {
         Clear();
 
+        Instance = this;
         _grid = grid;
         _biomeDb = biomeDb;
         _placer = placer;
@@ -296,6 +301,15 @@ public class StageVisuals : MonoBehaviour
         return _views[x, y] as ITreeLayer;
     }
 
+    /// <summary>Couche-arbre (ITreeLayer) de la case (x,y) du stage, ou null si
+    /// hors bornes / pave / pas d'arbre. Point d'acces public pour le shake unifie.</summary>
+    public ITreeLayer GetTreeLayerAt(int x, int y)
+    {
+        if (_grid == null || _views == null) return null;
+        if (!_grid.IsInBounds(x, y)) return null;
+        return _views[x, y] as ITreeLayer;
+    }
+
     // =========================================================================
     // Côte (étape 6) — habillage animé des cases d eau
     // =========================================================================
@@ -409,5 +423,9 @@ public class StageVisuals : MonoBehaviour
         _grid = null;
     }
 
-    private void OnDestroy() => Clear();
+    private void OnDestroy()
+    {
+        if (Instance == this) Instance = null;
+        Clear();
+    }
 }
