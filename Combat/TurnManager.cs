@@ -198,9 +198,9 @@ public class TurnManager : MonoBehaviour
             // est admis même hors perception, le temps de jouer son unique tour d enquête.
             var behPerc = ei.GetComponent<EnemyBehaviour>();
             bool investigating = behPerc != null && behPerc.HasInvestigation;
-            if (!investigating && !EnemyBehaviour.InPerception(
+            if (!investigating && (SmokeEffect.IsHeroHidden() || !EnemyBehaviour.InPerception(
                     data.behavior, heroPos.x - ei.GridX, heroPos.y - ei.GridY,
-                    data.perceptionRadius)) continue;
+                    data.perceptionRadius))) continue;
 
             Log("Nouvel ennemi en combat : " + (data.displayName ?? ei.EnemyType.ToString()));
             _pendingNewEnemies.Add(ei);
@@ -377,9 +377,12 @@ public class TurnManager : MonoBehaviour
             var co = new List<Coroutine>();
             foreach (var ei in lostSight)
             {
+                _introducedEnemies.Remove(ei);
+                // Pas de "?" bleu si la perte de vue est due a la FUMEE (ennemi aveugle / heros
+                // cache) : il ne nous a pas vraiment remarque -> rien a "perdre".
+                if (SmokeEffect.IsBlinded(ei.GridX, ei.GridY) || SmokeEffect.IsHeroHidden()) continue;
                 var beh = ei.GetComponent<EnemyBehaviour>();
                 if (beh != null) co.Add(StartCoroutine(beh.ShowLostIndicatorAndWait()));
-                _introducedEnemies.Remove(ei);
             }
             foreach (var c in co) yield return c;
         }
@@ -427,7 +430,11 @@ public class TurnManager : MonoBehaviour
             // Alerte ("!") juste avant d agir, la PREMIERE fois que cet ennemi joue (qu il
             // soit entre par initiative ou mid-combat). Alerte + action restent ensemble, un
             // ennemi a la fois → jamais toutes les alertes puis toutes les actions.
-            if (!_introducedEnemies.Contains(ei))
+            // Pas d'alerte "!" tant que l'ennemi ne PERCOIT pas (aveugle par la fumee, ou
+            // heros cache). Il reste donc non-introduit -> il jouera son "!" APRES la dissipation.
+            bool canPerceive = !SmokeEffect.IsBlinded(ei.GridX, ei.GridY)
+                               && !SmokeEffect.IsHeroHidden();
+            if (!_introducedEnemies.Contains(ei) && canPerceive)
             {
                 _introducedEnemies.Add(ei);
 
@@ -488,9 +495,10 @@ public class TurnManager : MonoBehaviour
             var postCo = new List<Coroutine>();
             foreach (var ei in lostAfterTurn)
             {
+                _introducedEnemies.Remove(ei);
+                if (SmokeEffect.IsBlinded(ei.GridX, ei.GridY) || SmokeEffect.IsHeroHidden()) continue;
                 var beh = ei.GetComponent<EnemyBehaviour>();
                 if (beh != null) postCo.Add(StartCoroutine(beh.ShowLostIndicatorAndWait()));
-                _introducedEnemies.Remove(ei);
             }
             foreach (var c in postCo) yield return c;
         }
@@ -673,9 +681,9 @@ public class TurnManager : MonoBehaviour
             // est admis même hors perception, le temps de jouer son unique tour d enquête.
             var behPerc = ei.GetComponent<EnemyBehaviour>();
             bool investigating = behPerc != null && behPerc.HasInvestigation;
-            if (!investigating && !EnemyBehaviour.InPerception(
+            if (!investigating && (SmokeEffect.IsHeroHidden() || !EnemyBehaviour.InPerception(
                     data.behavior, heroPos.x - ei.GridX, heroPos.y - ei.GridY,
-                    data.perceptionRadius)) continue;
+                    data.perceptionRadius))) continue;
 
             _activeEnemies.Add(ei);
         }

@@ -50,6 +50,13 @@ public struct OnRunStarted { }
 public struct OnRunEnded { public bool Victory; }
 public struct OnGameOver { public string Reason; }
 public struct OnVictory { }
+
+// Munitions (arc / javelot) — barre contextuelle
+public struct OnAmmoChanged { public bool Visible; public int Count; public Sprite Icon; public bool Infinite; public bool HideCount; }
+public struct OnAmmoEmpty { }
+// Canal SEPARE pour les objets deposables (barre a cote de celle des armes, ne la remplace pas).
+public struct OnDeployableAmmoChanged { public bool Visible; public int Count; public Sprite Icon; public bool Infinite; public bool HideCount; }
+public struct OnDeployableAmmoEmpty { }
 public struct OnFirstClick { public int X, Y; }
 public struct OnGameStateChanged { public GameState OldState, NewState; }
 

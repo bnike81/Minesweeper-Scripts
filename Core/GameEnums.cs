@@ -109,6 +109,9 @@ public enum ItemID
     // ── Plage ────────────────────────
     NoixDeCoco = 14,
     FibreDePalme = 15,
+
+    // ── Munitions ────────────────────
+    Javelin = 16,
 }
 
 // Cote du bord de grille pour la mer

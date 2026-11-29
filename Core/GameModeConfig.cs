@@ -47,6 +47,14 @@ public class GameModeConfig : MonoBehaviour
              "jamais l'arc ni le javelot.")]
     [SerializeField] private bool _cheatSwordRevealAnywhere = true;
 
+    [Tooltip("Munitions INFINIES (arc/javelot) — pour le développement. Le tir ne décrémente " +
+             "plus et n'est jamais bloqué à 0.")]
+    [SerializeField] private bool _cheatInfiniteAmmo = false;
+
+    [Tooltip("Objets deposables INFINIS (piege/fumigene) — pour le developpement. La pose/le " +
+             "lancer ne decremente plus et n'est jamais bloque a 0.")]
+    [SerializeField] private bool _cheatInfiniteDeployables = false;
+
     // ─── Accesseurs ──────────────────────────────────────────────────────────
 
     public bool IsDebug => _mode == GameMode.Debug;
@@ -61,6 +69,12 @@ public class GameModeConfig : MonoBehaviour
     /// OFF = jeu réel (épée révèle seulement à portée de saut + adjacent depuis la position
     /// actuelle). N'affecte jamais arc/javelot.</summary>
     public bool CheatSwordRevealAnywhere => _cheatSwordRevealAnywhere;
+
+    /// <summary>Cheat dev : munitions infinies (arc/javelot).</summary>
+    public bool CheatInfiniteAmmo => _cheatInfiniteAmmo;
+
+    /// <summary>Cheat dev : objets deposables infinis (piege/fumigene).</summary>
+    public bool CheatInfiniteDeployables => _cheatInfiniteDeployables;
 
     private void Awake()
     {
