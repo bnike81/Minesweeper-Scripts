@@ -469,20 +469,21 @@ public class EnemyRoamingSystem : MonoBehaviour
     /// </summary>
     public bool ShakeHiddenCell(int x, int y)
     {
-        var gm = GridManager.Instance;
-        if (gm == null) return false;
-        if (!MinesweeperLogic.IsInBounds(x, y, gm.Width, gm.Height)) return false;
+        // Grille ACTIVE : aventure = GridManager, arene = ArenaGrid (via IGridContext).
+        var grid = ActiveGrid.Current;
+        if (grid == null) return false;
+        if (!grid.IsInBounds(x, y)) return false;
 
-        var cell = gm.GetCell(x, y);
+        var cell = grid.GetCell(x, y);
         if (cell == null || cell.IsRevealed) return false;
 
         // Memes exclusions visuelles que la ronde
         if (CaveManager.Instance != null && CaveManager.Instance.IsInCave) return false;
         BiomeType biome = cell.Biome;
         if (biome != BiomeType.Forest && biome != BiomeType.Beach) return false;
-        if (IsFrontierCell(gm, x, y)) return false;
+        if (IsFrontierCell(grid, x, y)) return false;
 
-        TriggerStandardShake(x, y, gm);
+        TriggerStandardShake(x, y, grid);
         return true;
     }
 
@@ -527,16 +528,9 @@ public class EnemyRoamingSystem : MonoBehaviour
     ///   Canopy (milieu foret)  : y0 = CanopeBas ; y-1 = Tronc si tronc expose sinon CanopeHaut
     ///   Buisson                : y0 = Buisson (1 case)
     /// </summary>
-    private void TriggerStandardShake(int x, int y, GridManager gm)
+    private void TriggerStandardShake(int x, int y, IGridContext grid)
     {
-        var layerType = ComputeTreeLayerType(gm, x, y);
-
-        // [ShakeDiag TEMP] — a retirer apres diagnostic
-        {
-            var _dc = gm.GetCell(x, y);
-            if (_dc != null && _dc.Biome == BiomeType.Beach)
-                Debug.Log($"<color=#00BBFF>[ShakeDiag]</color> DEPART palm ({x},{y}) classe={layerType}");
-        }
+        var layerType = ComputeTreeLayerType(grid, x, y);
 
         switch (layerType)
         {
@@ -545,7 +539,7 @@ public class EnemyRoamingSystem : MonoBehaviour
                 // y+1 (la cime de cet arbre) prend le sprite de SON type :
                 // Cime si cime exposee, sinon CanopeBas.
                 PlayShakeOnCell(x, y, ShakeType.Tronc);
-                PlayShakeOnCell(x, y + 1, UpperPropagationType(gm, x, y + 1));
+                PlayShakeOnCell(x, y + 1, UpperPropagationType(grid, x, y + 1));
                 break;
 
             case ForestCellView.TreeLayerType.Cime:
@@ -553,7 +547,7 @@ public class EnemyRoamingSystem : MonoBehaviour
                 // y-1 (le tronc de cet arbre) prend le sprite de SON type :
                 // Tronc si tronc expose, sinon CanopeHaut.
                 PlayShakeOnCell(x, y, ShakeType.Cime);
-                PlayShakeOnCell(x, y - 1, LowerPropagationType(gm, x, y - 1));
+                PlayShakeOnCell(x, y - 1, LowerPropagationType(grid, x, y - 1));
                 break;
 
             case ForestCellView.TreeLayerType.Canopy:
@@ -561,7 +555,7 @@ public class EnemyRoamingSystem : MonoBehaviour
                 // avant) ; celle EN-DESSOUS (y-1) prend le sprite de son type :
                 // Tronc si tronc expose, sinon CanopeHaut.
                 PlayShakeOnCell(x, y, ShakeType.CanopeBas);
-                PlayShakeOnCell(x, y - 1, LowerPropagationType(gm, x, y - 1));
+                PlayShakeOnCell(x, y - 1, LowerPropagationType(grid, x, y - 1));
                 break;
 
             case ForestCellView.TreeLayerType.Buisson:
@@ -582,13 +576,13 @@ public class EnemyRoamingSystem : MonoBehaviour
     ///   y-1 = canope haut  (les deux colonnes)
     /// Colonne 2 : x+1 si valide, sinon x-1.
     /// </summary>
-    private void TriggerBearShake(int x, int y, GridManager gm)
+    private void TriggerBearShake(int x, int y, IGridContext grid)
     {
         // Choisir la deuxieme colonne
         int x2;
-        if (MinesweeperLogic.IsInBounds(x + 1, y, gm.Width, gm.Height))
+        if (MinesweeperLogic.IsInBounds(x + 1, y, grid.Width, grid.Height))
             x2 = x + 1;
-        else if (MinesweeperLogic.IsInBounds(x - 1, y, gm.Width, gm.Height))
+        else if (MinesweeperLogic.IsInBounds(x - 1, y, grid.Width, grid.Height))
             x2 = x - 1;
         else
             x2 = x; // Fallback : une seule colonne
@@ -614,17 +608,16 @@ public class EnemyRoamingSystem : MonoBehaviour
     /// </summary>
     private void PlayShakeOnCell(int x, int y, ShakeType shakeType)
     {
-        var mg = MainGrid.Instance;
-        if (mg == null) return;
-
-        var gm = GridManager.Instance;
-        if (gm == null) return;
+        // Grille ACTIVE (aventure = GridManager, arene = ArenaGrid) + couche-arbre
+        // fournie par MainGrid (aventure) ou StageVisuals (arene). Unifie les deux modes.
+        var grid = ActiveGrid.Current;
+        if (grid == null) return;
 
         // Verifier les bornes
-        if (!MinesweeperLogic.IsInBounds(x, y, gm.Width, gm.Height)) return;
+        if (!grid.IsInBounds(x, y)) return;
 
         // Verifier que la cellule est cachee
-        var cell = gm.GetCell(x, y);
+        var cell = grid.GetCell(x, y);
         if (cell == null || cell.IsRevealed) return;
 
         // Biome de CETTE cellule (peut etre different du depart pour l'ours)
@@ -632,10 +625,9 @@ public class EnemyRoamingSystem : MonoBehaviour
         if (cellBiome != BiomeType.Forest && cellBiome != BiomeType.Beach)
             return;
 
-        // Obtenir le SpriteRenderer du tree layer via ITreeLayer
-        var view = mg.GetCellView(x, y);
-        if (view == null) return;
-        if (!(view is ITreeLayer treeLayer)) return;
+        // Couche-arbre via le fournisseur de la grille active (MainGrid ou StageVisuals)
+        var treeLayer = ResolveTreeLayer(x, y);
+        if (treeLayer == null) return;
 
         var renderer = treeLayer.TreeLayerRenderer;
         if (renderer == null || !renderer.enabled) return;
@@ -646,7 +638,7 @@ public class EnemyRoamingSystem : MonoBehaviour
         // (CanopeBas/CanopeHaut/CanopeEnsemble) : la couche qui bouge depend de l'arbre
         // qui shake, direction connue seulement de l'appelant.
         ShakeType effectiveType = shakeType;
-        switch (ComputeTreeLayerType(gm, x, y))
+        switch (ComputeTreeLayerType(grid, x, y))
         {
             case ForestCellView.TreeLayerType.Trunk: effectiveType = ShakeType.Tronc; break;
             case ForestCellView.TreeLayerType.Cime: effectiveType = ShakeType.Cime; break;
@@ -656,14 +648,20 @@ public class EnemyRoamingSystem : MonoBehaviour
 
         // Obtenir les 2 sprites de shake correspondants
         Sprite[] shakeSprites = GetShakeSprites(cellBiome, effectiveType);
-
-        // [ShakeDiag TEMP] — a retirer apres diagnostic
-        if (cellBiome == BiomeType.Beach)
-            Debug.Log($"<color=#00BBFF>[ShakeDiag]</color> CASE palm ({x},{y}) demande={shakeType} applique={effectiveType} frames={(shakeSprites == null ? -1 : shakeSprites.Length)}");
-
         if (shakeSprites == null || shakeSprites.Length < 2) return;
 
         StartCoroutine(PlayShakeCoroutine(renderer, shakeSprites));
+    }
+
+    // Couche-arbre d'une case sur la grille ACTIVE :
+    //   arene  -> StageVisuals (vues ForestCellView/BeachCellView du stage)
+    //   sinon  -> MainGrid (vues de l'aventure)
+    private static ITreeLayer ResolveTreeLayer(int x, int y)
+    {
+        if (ActiveGrid.Layer == GridLayer.Arena)
+            return StageVisuals.Instance != null ? StageVisuals.Instance.GetTreeLayerAt(x, y) : null;
+        var mg = MainGrid.Instance;
+        return mg != null ? mg.GetCellView(x, y) as ITreeLayer : null;
     }
 
     /// <summary>
@@ -737,10 +735,10 @@ public class EnemyRoamingSystem : MonoBehaviour
     /// Calcule le TreeLayerType d'une case cachee.
     /// Reproduit exactement la logique de MainGrid.RefreshTreeColumn.
     /// </summary>
-    private ForestCellView.TreeLayerType ComputeTreeLayerType(GridManager gm, int x, int y)
+    private ForestCellView.TreeLayerType ComputeTreeLayerType(IGridContext grid, int x, int y)
     {
-        bool belowRevealed = (y == 0) || gm.Grid[x, y - 1].IsRevealed;
-        bool aboveRevealed = (y >= gm.Height - 1) || gm.Grid[x, y + 1].IsRevealed;
+        bool belowRevealed = (y == 0) || (grid.GetCell(x, y - 1)?.IsRevealed ?? false);
+        bool aboveRevealed = (y >= grid.Height - 1) || (grid.GetCell(x, y + 1)?.IsRevealed ?? false);
 
         if (belowRevealed && aboveRevealed) return ForestCellView.TreeLayerType.Buisson;
         if (belowRevealed) return ForestCellView.TreeLayerType.Trunk;
@@ -753,9 +751,9 @@ public class EnemyRoamingSystem : MonoBehaviour
     /// Cime exposee -> Cime (couche avant pure) ; sinon canope -> CanopeBas
     /// (seule la couche avant secoue, tronc arriere stable).
     /// </summary>
-    private ShakeType UpperPropagationType(GridManager gm, int x, int yUp)
+    private ShakeType UpperPropagationType(IGridContext grid, int x, int yUp)
     {
-        return (ComputeTreeLayerType(gm, x, yUp) == ForestCellView.TreeLayerType.Cime)
+        return (ComputeTreeLayerType(grid, x, yUp) == ForestCellView.TreeLayerType.Cime)
             ? ShakeType.Cime
             : ShakeType.CanopeBas;
     }
@@ -765,9 +763,9 @@ public class EnemyRoamingSystem : MonoBehaviour
     /// Tronc expose -> Tronc (couche arriere pure) ; sinon canope -> CanopeHaut
     /// (les deux couches secouent).
     /// </summary>
-    private ShakeType LowerPropagationType(GridManager gm, int x, int yLow)
+    private ShakeType LowerPropagationType(IGridContext grid, int x, int yLow)
     {
-        return (ComputeTreeLayerType(gm, x, yLow) == ForestCellView.TreeLayerType.Trunk)
+        return (ComputeTreeLayerType(grid, x, yLow) == ForestCellView.TreeLayerType.Trunk)
             ? ShakeType.Tronc
             : ShakeType.CanopeHaut;
     }
@@ -776,9 +774,9 @@ public class EnemyRoamingSystem : MonoBehaviour
     /// Detecte si la case est un buisson (isolee entre cases revelees).
     /// Les ennemis dans les buissons ne font pas de ronde.
     /// </summary>
-    private bool IsBuisson(GridManager gm, int x, int y)
+    private bool IsBuisson(IGridContext grid, int x, int y)
     {
-        return ComputeTreeLayerType(gm, x, y) == ForestCellView.TreeLayerType.Buisson;
+        return ComputeTreeLayerType(grid, x, y) == ForestCellView.TreeLayerType.Buisson;
     }
 
     /// <summary>
@@ -789,9 +787,9 @@ public class EnemyRoamingSystem : MonoBehaviour
     /// Les ennemis sur ces cases ne font pas de ronde
     /// (les sprites de transition ne matchent pas les sprites shake).
     /// </summary>
-    private bool IsFrontierCell(GridManager gm, int x, int y)
+    private bool IsFrontierCell(IGridContext grid, int x, int y)
     {
-        var cell = gm.GetCell(x, y);
+        var cell = grid.GetCell(x, y);
         if (cell == null) return false;
 
         BiomeType myBiome = cell.Biome;
@@ -800,7 +798,7 @@ public class EnemyRoamingSystem : MonoBehaviour
 
         // Verifier uniquement les voisins verticaux (y-1 et y+1)
         // C'est la que MainGrid genere les sprites de transition canopee
-        var below = gm.GetCell(x, y - 1);
+        var below = grid.GetCell(x, y - 1);
         if (below != null)
         {
             if (myBiome == BiomeType.Forest && below.Biome == BiomeType.Beach)
@@ -809,7 +807,7 @@ public class EnemyRoamingSystem : MonoBehaviour
                 return true;
         }
 
-        var above = gm.GetCell(x, y + 1);
+        var above = grid.GetCell(x, y + 1);
         if (above != null)
         {
             if (myBiome == BiomeType.Forest && above.Biome == BiomeType.Beach)

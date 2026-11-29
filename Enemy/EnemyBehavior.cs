@@ -507,9 +507,53 @@ public class EnemyBehaviour : MonoBehaviour
     /// Action de l ennemi pendant son tour.
     /// Adjacent → attaque. Dans perception → avance. Hors perception → "?".
     /// v11 : logs detailles pour diagnostic distance.
+    [Header("Fumigene")]
+    [Tooltip("Couleur de l'interrogation-surprise quand l'ennemi est pris dans le brouillard (violet par defaut).")]
+    [SerializeField] private Color _smokeSurpriseColor = new Color(0.6f, 0.2f, 0.9f, 1f);
+    private bool _smokeSurpriseShown = false;
+
+    /// <summary>Affiche la surprise "?" violette UNE SEULE FOIS. Appele par SmokeEffect des que la
+    /// fumee apparait sur un ennemi deja present (sans attendre son tour).</summary>
+    public void ShowSmokeSurprise()
+    {
+        if (_smokeSurpriseShown) return;
+        _smokeSurpriseShown = true;
+        StartCoroutine(ShowIndicatorCoroutine("?", _smokeSurpriseColor));
+    }
+
     public IEnumerator TakeTurn()
     {
         if (_ei.IsDead) yield break;
+
+        // --- PIEGE (piege a loup) : debattement prioritaire sur tout le reste ---
+        if (_ei.IsTrapped)
+        {
+            var trap = _ei.ActiveTrap as WolfTrapEffect;
+            bool freed = trap == null || trap.ResolveStruggle(_ei);
+            if (!freed)
+            {
+                if (trap != null) yield return StartCoroutine(trap.PlayStruggleFeedback());
+                yield break; // tour passif : l'ennemi se debat
+            }
+            // libere -> piege casse, l'ennemi agit normalement ce tour
+        }
+
+        // --- FUMIGENE : brouillard = perte de perception dans les DEUX sens. ---
+        //   Ennemi DANS la fumee = aveugle ; HEROS dans la fumee = invisible pour lui.
+        //   Dans les deux cas : AUCUNE reaction ce tour (ni "!", ni deplacement, ni attaque).
+        //   Surprise "?" (couleur reglable, violet) UNE SEULE FOIS, au moment ou l'ennemi
+        //   se retrouve pris dans le brouillard.
+        bool blindedSelf = SmokeEffect.IsBlinded(_ei.GridX, _ei.GridY);
+        if (!blindedSelf) _smokeSurpriseShown = false;   // plus aveugle -> rearme la surprise
+        if (blindedSelf || SmokeEffect.IsHeroHidden())
+        {
+            if (blindedSelf && !_smokeSurpriseShown)
+            {
+                _smokeSurpriseShown = true;
+                yield return StartCoroutine(ShowIndicatorCoroutine("?", _smokeSurpriseColor));
+            }
+            yield break; // aucune reaction
+        }
 
         var hero = HeroController.Instance;
         if (hero == null) yield break;

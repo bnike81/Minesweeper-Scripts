@@ -14,7 +14,7 @@ using System.Collections;
 ///   Clic 2 : heros se debat -> -1 HP -> toujours bloque
 ///   Clic 3 : heros se libere -> piege desamorce -> mouvement libre
 /// </summary>
-public class TrapInstance : MonoBehaviour
+public class TrapInstance : MonoBehaviour, IHeroTrap
 {
     // -------------------------------------------------------------------------
     // Inspector
@@ -257,4 +257,5 @@ public class TrapInstance : MonoBehaviour
 
     public Vector2Int GridPosition => _gridPos;
     public bool IsArmed => State == TrapState.Open || State == TrapState.Closing;
+    public bool IsArmedForHero => IsArmed;   // IHeroTrap
 }

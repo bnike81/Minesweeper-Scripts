@@ -108,6 +108,44 @@ public class EnemyInstance : MonoBehaviour,
         _gridX = x;
         _gridY = y;
         _originalPos = transform.position;
+
+        // Piege deposable (piege a loup) : notifier une eventuelle entree sur une case piegee.
+        BattlefieldEffectRegistry.NotifyEnemyEntered(this, x, y);
+    }
+
+    // =========================================================================
+    // Piege a loup (effet deposable) - etat de piegeage
+    // =========================================================================
+
+    /// <summary>Nombre de tours de debattement deja tentes (0 = tour d'arrivee).</summary>
+    [System.NonSerialized] public int TrapStruggleCount;
+    private DeployableEffect _activeTrap;
+
+    /// <summary>L'ennemi est-il actuellement pris dans un piege ?</summary>
+    public bool IsTrapped => _activeTrap != null;
+    /// <summary>Piege courant (null si libre). Caste en WolfTrapEffect pour la resolution.</summary>
+    public DeployableEffect ActiveTrap => _activeTrap;
+
+    /// <summary>Marque l'ennemi comme piege (appele par le piege a l'arrivee).</summary>
+    public void SetTrapped(DeployableEffect trap)
+    {
+        _activeTrap = trap;
+        TrapStruggleCount = 0;
+    }
+
+    /// <summary>Libere l'ennemi (piege casse / desamorce).</summary>
+    public void ClearTrap()
+    {
+        _activeTrap = null;
+        TrapStruggleCount = 0;
+    }
+
+    /// <summary>Degat de piege (DEMI-COEURS), sans sequence d'attaque joueur : shake + degats.</summary>
+    public void ReceiveTrapDamage(int halfHearts)
+    {
+        if (_isDead) return;
+        StartCoroutine(HitShake());
+        TakeDamage(Mathf.Max(0, halfHearts));
     }
 
     // Barre de vie — cœurs (si sprites assignés dans EnemyDatabase) ou barre legacy sinon
@@ -423,6 +461,9 @@ public class EnemyInstance : MonoBehaviour,
     {
         if (_isDead) return;
         _isDead = true;
+
+        // S'il etait pris dans un piege, le piege se detruit avec lui.
+        if (_activeTrap != null) { _activeTrap.Remove(); _activeTrap = null; }
 
         int xp = GetXPValue();
         EventBus.Publish(new OnXPGained { Amount = xp });
