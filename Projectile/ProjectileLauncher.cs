@@ -115,8 +115,13 @@ public class ProjectileLauncher : MonoBehaviour
             pos.z = -0.5f; // Maintenir Z devant la grille
             go.transform.position = pos;
 
-            // Rotation du sprite selon la tangente de la trajectoire
-            if (data.rotateWithTrajectory && elapsed > 0.01f)
+            // Rotation PROPRE (spin) : le projectile tourne sur lui-meme (boule lancee).
+            if (data.spin)
+            {
+                go.transform.Rotate(0f, 0f, data.spinSpeed * Time.deltaTime);
+            }
+            // Sinon : rotation du sprite selon la tangente de la trajectoire
+            else if (data.rotateWithTrajectory && elapsed > 0.01f)
             {
                 float nextT = Mathf.Clamp01((elapsed + 0.02f) / duration);
                 Vector3 nextLinear = Vector3.Lerp(from, to, nextT);

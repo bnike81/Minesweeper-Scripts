@@ -36,6 +36,7 @@ public enum ProjectileType
     HeroJavelin, // Javeline du heros (futur)
     Grenade,     // Grenade (futur)
     MagicBolt,   // Sort (futur)
+    SmokeBomb,   // Fumigene lance (boule qui tourne sur elle-meme)
 }
 
 // ─── Donnees d un projectile ──────────────────────────────────────────────────
@@ -70,6 +71,13 @@ public class ProjectileData
 
     [Tooltip("Offset de rotation (degres) pour aligner le sprite avec la trajectoire")]
     public float rotationOffset = 0f;
+
+    [Tooltip("Rotation PROPRE : le projectile tourne sur lui-meme (boule lancee). " +
+             "Prioritaire sur rotateWithTrajectory.")]
+    public bool spin = false;
+
+    [Tooltip("Vitesse de rotation propre (degres/seconde) quand spin est actif.")]
+    public float spinSpeed = 360f;
 
     [Header("=== Impact ===")]
     [Tooltip("Degats infliges a l impact")]
