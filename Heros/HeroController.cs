@@ -210,6 +210,36 @@ public class HeroController : MonoBehaviour
             return;
         }
 
+        // Clic sur le HÉROS = bascule de l'overlay. Autorisé À TOUT MOMENT (même tour ennemi,
+        // indépendant de CanMove) :
+        //   - catégorie Armes (arc/javelot) -> overlay de visée
+        //   - catégorie Objets (déposables) -> overlay de pose
+        // L'auto-désactivation au déplacement est gérée dans chaque overlay.
+        var hcOverlayTgl = HeroCombat.Instance;
+        if (hcOverlayTgl != null)
+        {
+            bool canAim = hcOverlayTgl.Category == HeroCombat.SelectionCategory.Weapons
+                          && hcOverlayTgl.IsRangedEquipped;
+            bool canDeploy = hcOverlayTgl.Category == HeroCombat.SelectionCategory.Objects;
+            if (canAim || canDeploy)
+            {
+                if (_cam == null) _cam = Camera.main ?? FindObjectOfType<Camera>();
+                var agTgl = ActiveGrid.Current;
+                if (_cam != null && agTgl != null)
+                {
+                    var spTgl = _mouse.position.ReadValue();
+                    var wpTgl = _cam.ScreenToWorldPoint(new Vector3(
+                        spTgl.x, spTgl.y, Mathf.Abs(_cam.transform.position.z)));
+                    if (agTgl.WorldToGrid(wpTgl) == _gridPos)
+                    {
+                        if (canDeploy) hcOverlayTgl.ToggleDeployOverlay();
+                        else hcOverlayTgl.ToggleAimOverlay();
+                        return;
+                    }
+                }
+            }
+        }
+
         if (!_state.CanMove) return;
 
         if (_pf == null)
@@ -248,8 +278,12 @@ public class HeroController : MonoBehaviour
         var target = new Vector2Int(tx, ty);
         if (target == _gridPos)
         {
-            // LOG v13
-            Debug.Log($"<color=#88FFFF>[HeroClick]</color> ({tx},{ty}) = position hero — ignore");
+            // Clic sur le héros : en arc/javelot, bascule l'overlay de visée (état mémorisé).
+            // En épée, ne fait rien (comme avant).
+            var hcOverlay = HeroCombat.Instance;
+            if (hcOverlay != null && hcOverlay.IsRangedEquipped
+                && hcOverlay.Category == HeroCombat.SelectionCategory.Weapons)
+                hcOverlay.ToggleAimOverlay();
             return;
         }
 
@@ -271,14 +305,39 @@ public class HeroController : MonoBehaviour
             return;
         }
 
+        // ── Categorie OBJETS : pose d'un objet deposable (piege a loup) ──────
+        //   - case de pose valide (adjacente/losange) → pose (action gratuite, 1/tour)
+        //   - case revelee praticable (non ennemi)    → deplacement normal (fin de tour)
+        //   - sinon (cache / ennemi / infranchissable) → rien (pas de reveal/tir en mode objet)
+        var hcCat = HeroCombat.Instance;
+        if (hcCat != null && hcCat.Category == HeroCombat.SelectionCategory.Objects)
+        {
+            // Categorie OBJETS :
+            //   - overlay AFFICHE = mode POSE : clic sur case valide -> pose (puis overlay off).
+            //     TryPlaceDeployable logue la raison d'un echec via [DeployDiag].
+            //   - overlay MASQUE = mode DEPLACEMENT : clic sur sol revele praticable non-ennemi
+            //     -> deplacement normal (rengaine + marche), piege garde en main. Cache/ennemi -> rien.
+            if (hcCat.DeployOverlayEnabled)
+            {
+                hcCat.TryPlaceDeployable(target, activeGrid.GridToWorld(tx, ty));
+                return;
+            }
+            bool moveOk = cell != null && cell.IsRevealed && !cell.IsEnemy
+                          && !HasEnemyAt(tx, ty)
+                          && !cell.IsMountainReserved && !cell.IsCoastWater;
+            if (!moveOk) return;  // mode objet sans overlay : uniquement le deplacement
+            // sinon : on laisse filer vers le deplacement normal plus bas.
+        }
+
         // ── Tir à distance : arme à distance équipée + cible à portée + terrain visable ──
         //   Montagnes non visables ; mur cave déjà filtré ci-dessus ; mer, arbres et
         //   cases cachées visables. Hors portée / montagne → on laisse le clic normal.
         var ranged = HeroCombat.Instance;
-        if (ranged != null && ranged.IsRangedEquipped)
+        if (ranged != null && ranged.IsRangedEquipped
+            && ranged.Category == HeroCombat.SelectionCategory.Weapons)
         {
             // Sous-étape 4 : on TIRE sur une case CACHÉE (brouillard / arbre) OU sur un
-            // ENNEMI, à portée (Chebyshev). Terrain NON visable → clic NORMAL :
+            // ENNEMI, à portée (MANHATTAN — losange). Terrain NON visable → clic NORMAL :
             //   - sol RÉVÉLÉ (sans ennemi) / item → déplacement / ramassage
             //   - MONTAGNE → non visable
             //   - MER vide → non visable (un volant au-dessus est un ENNEMI, donc visable)
@@ -287,11 +346,13 @@ public class HeroController : MonoBehaviour
             bool mountainTgt = cell != null && cell.IsMountainReserved;
             bool enemyTgt = hasEnemyPhys || (cell != null && cell.IsRevealed && cell.IsEnemy);
             bool hiddenTgt = cell != null && !cell.IsRevealed && !cell.IsCoastWater; // brouillard/arbre
-            bool inRange = chebyDist <= ranged.CurrentWeaponRange;
+            // Portée MANHATTAN (losange) : les diagonales coûtent plus → tirs plus faibles en biais.
+            int aimDist = Mathf.Abs(tx - _gridPos.x) + Mathf.Abs(ty - _gridPos.y);
+            bool inRange = aimDist <= ranged.CurrentWeaponRange;
             if ((enemyTgt || hiddenTgt) && !mountainTgt && inRange)
             {
                 Debug.Log("<color=#88FFFF>[HeroClick]</color> → TIR " + ranged.CurrentWeapon
-                          + " sur (" + tx + "," + ty + ") dist=" + chebyDist
+                          + " sur (" + tx + "," + ty + ") dist=" + aimDist
                           + " (enemy=" + enemyTgt + " hidden=" + hiddenTgt + ")");
                 EventBus.Publish(new OnHeroActionPerformed());
                 ranged.FireRanged(target, activeGrid.GridToWorld(tx, ty));
@@ -1068,7 +1129,7 @@ public class HeroController : MonoBehaviour
     // PIEGE
     // =========================================================================
 
-    private TrapInstance _activeTrap = null;
+    private IHeroTrap _activeTrap = null;
 
     // =========================================================================
     // SPRITES

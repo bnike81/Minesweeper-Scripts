@@ -48,18 +48,22 @@ public class HeroInteraction : MonoBehaviour
     // Verifie et declenche un piege sur la case du heros
     // -------------------------------------------------------------------------
 
-    public TrapInstance CheckTrap(Vector2Int heroPos)
+    public IHeroTrap CheckTrap(Vector2Int heroPos)
     {
+        // 1) Piege deposable (wolf trap pose par le heros) sur la case -> via le registre.
+        //    S'il est encore arme (pas declenche sur un ennemi), il se retourne contre le heros.
+        var deployTrap = BattlefieldEffectRegistry.GetAt(heroPos) as IHeroTrap;
+        if (deployTrap != null && deployTrap.IsArmedForHero && deployTrap.OnHeroStepOn())
+            return deployTrap;
+
+        // 2) TrapInstance (piege ennemi) -> via detection physique.
         var wp = (Vector2)GridToWorld(heroPos);
         var hits = Physics2D.OverlapCircleAll(wp, _cellStep * 0.3f);
-
         foreach (var h in hits)
         {
             var trap = h.GetComponent<TrapInstance>();
             if (trap == null || !trap.IsArmed) continue;
-
-            bool blocked = trap.OnHeroStepOn();
-            if (blocked) return trap; // Retourne le piege actif
+            if (trap.OnHeroStepOn()) return trap; // Retourne le piege actif
         }
         return null; // Pas de piege ou desamorce
     }
@@ -122,6 +126,37 @@ public class HeroInteraction : MonoBehaviour
             // ─── fin check combat ───
 
             var item = ground.ItemData;
+
+            // Javelot planté (munition) : va au COMPTEUR, PAS à l'inventaire. Bloqué si le
+            // stock est plein. Anim de collecte SIMPLE (comme les autres objets, sans "1ère
+            // découverte") ; le +1 au compteur se fait À LA FIN de l'anim.
+            if (item != null && item.itemID == ItemID.Javelin)
+            {
+                var hc = HeroCombat.Instance;
+                if (hc == null || !hc.CanRecoverJavelin())
+                    return; // stock plein → le javelot reste planté
+
+                ground.HideImmediate();
+                var jpUI = ItemPickupUI.Instance;
+                if (jpUI != null)
+                {
+                    state.IsUILocked = true;
+                    jpUI.ShowPickup(item, false, () => // false = pas de "1ère découverte"
+                    {
+                        hc.TryRecoverJavelin();
+                        ground.Collect();
+                        state.IsUILocked = false;
+                    });
+                    StartCoroutine(SafetyUnlock(state, 5f));
+                }
+                else
+                {
+                    hc.TryRecoverJavelin();
+                    ground.Collect();
+                }
+                return;
+            }
+
             bool firstTime = Inventory.Instance != null
                           && !Inventory.Instance.HasDiscovered(item.itemID);
 
@@ -159,8 +194,8 @@ public class HeroInteraction : MonoBehaviour
         }
     }
 
-     /// Filet de securite : si IsUILocked est encore true apres le delai,
-     /// on le force a false pour eviter un blocage permanent.
+    /// Filet de securite : si IsUILocked est encore true apres le delai,
+    /// on le force a false pour eviter un blocage permanent.
     private System.Collections.IEnumerator SafetyUnlock(HeroState state, float timeout)
     {
         yield return new WaitForSeconds(timeout);
