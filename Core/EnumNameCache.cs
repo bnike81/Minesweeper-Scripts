@@ -1,8 +1,8 @@
-using System.Collections.Generic;
+ï»¿using System.Collections.Generic;
 
 /// <summary>
-/// EnumNameCache — Cache les résultats de Enum.ToString() pour éviter les allocations.
-/// Enum.ToString() alloue une nouvelle string à chaque appel.
+/// EnumNameCache â€” Cache les rÃ©sultats de Enum.ToString() pour Ã©viter les allocations.
+/// Enum.ToString() alloue une nouvelle string Ã  chaque appel.
 /// Usage : EnumNameCache.Get(myEnum) au lieu de myEnum.ToString()
 /// </summary>
 public static class EnumNameCache

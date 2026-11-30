@@ -1,8 +1,8 @@
-using UnityEngine;
+ï»¿using UnityEngine;
 
 /// <summary>
-/// Snappe un GameObject au pixel grid à chaque frame.
-/// Attacher sur les objets qui dérivent (fog, grille, etc.)
+/// Snappe un GameObject au pixel grid Ã  chaque frame.
+/// Attacher sur les objets qui dÃ©rivent (fog, grille, etc.)
 /// </summary>
 public class PixelSnapper : MonoBehaviour
 {

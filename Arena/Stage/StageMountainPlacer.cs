@@ -1,15 +1,15 @@
-using System.Collections.Generic;
+ï»¿using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// StageMountainPlacer — pose les vraies pièces d un MountainConfig sur la grille
-/// d arène, à l emplacement du tampon (étape 8).
+/// StageMountainPlacer â€” pose les vraies piÃ¨ces d un MountainConfig sur la grille
+/// d arÃ¨ne, Ã  l emplacement du tampon (Ã©tape 8).
 ///
-/// Chaque pièce est un sprite haut (1 case de large, h cases de haut) : on le
-/// DÉCOUPE en tranches de 1 case (comme MountainBuilder de l aventure) et on pose
-/// chaque tranche sur sa case, via GridToWorld. Les pièces/tranches qui dépassent
-/// de la grille stage sont DÉCOUPÉES (elles disparaissent) : on ne garde que le
-/// segment à l intérieur. Aucune dépendance au code montagne de l aventure.
+/// Chaque piÃ¨ce est un sprite haut (1 case de large, h cases de haut) : on le
+/// DÃ‰COUPE en tranches de 1 case (comme MountainBuilder de l aventure) et on pose
+/// chaque tranche sur sa case, via GridToWorld. Les piÃ¨ces/tranches qui dÃ©passent
+/// de la grille stage sont DÃ‰COUPÃ‰ES (elles disparaissent) : on ne garde que le
+/// segment Ã  l intÃ©rieur. Aucune dÃ©pendance au code montagne de l aventure.
 /// </summary>
 public static class StageMountainPlacer
 {
@@ -19,8 +19,8 @@ public static class StageMountainPlacer
     public static void ClearCache() => _sliceCache.Clear();
 
     /// <summary>
-    /// Instancie les pièces d un MountainConfig tamponné en (anchor) sur la grille.
-    /// Les GameObjects créés sont ajoutés à <paramref name="spawned"/> pour le Clear.
+    /// Instancie les piÃ¨ces d un MountainConfig tamponnÃ© en (anchor) sur la grille.
+    /// Les GameObjects crÃ©Ã©s sont ajoutÃ©s Ã  <paramref name="spawned"/> pour le Clear.
     /// </summary>
     public static void Place(MountainConfig cfg, Vector2Int anchor, MountainSprites sprites,
                              ArenaGrid grid, Transform parent, float visualSize,
@@ -39,8 +39,8 @@ public static class StageMountainPlacer
                 int gx = anchor.x + p.x;
                 int gy = anchor.y + p.y + dy;
 
-                // Découpe à la grille : ce qui dépasse du stage disparaît (on ne garde
-                // que le segment à l intérieur, comme l empreinte qui bloque).
+                // DÃ©coupe Ã  la grille : ce qui dÃ©passe du stage disparaÃ®t (on ne garde
+                // que le segment Ã  l intÃ©rieur, comme l empreinte qui bloque).
                 if (gx < 0 || gy < 0 || gx >= grid.Width || gy >= grid.Height) continue;
 
                 var slice = (h <= 1) ? full : Slice(full, dy, h);
@@ -53,7 +53,7 @@ public static class StageMountainPlacer
                 var sr = go.AddComponent<SpriteRenderer>();
                 sr.sprite = slice;
                 sr.sortingLayerName = sortingLayer;
-                // Les cases basses (proches caméra) passent devant les hautes.
+                // Les cases basses (proches camÃ©ra) passent devant les hautes.
                 sr.sortingOrder = sortingOrder + (grid.Height - gy);
 
                 if (slice.bounds.size.x > 0f && slice.bounds.size.y > 0f)

@@ -1,19 +1,19 @@
-using UnityEngine;
+ï»¿using UnityEngine;
 
 /// <summary>
-/// ArenaEnemyPlacer — Spawn direct d ennemis a des positions explicites.
+/// ArenaEnemyPlacer â€” Spawn direct d ennemis a des positions explicites.
 ///
 /// Reproduit le pattern de CellView.SpawnEnemyInstance mais sans passer
-/// par les cells views : on crée l ennemi, on l instancie, on initialise.
+/// par les cells views : on crÃ©e l ennemi, on l instancie, on initialise.
 ///
-/// Les ennemis sont deja marqués IsEnemy sur la grille par CombatArena,
+/// Les ennemis sont deja marquÃ©s IsEnemy sur la grille par CombatArena,
 /// donc le TurnManager les detectera naturellement en combat.
 /// </summary>
 public class ArenaEnemyPlacer : MonoBehaviour
 {
     /// <summary>
-    /// Place un ennemi a la position grille demandée. Retourne l EnemyInstance.
-    /// Ne modifie PAS la grille (IsEnemy doit être mis avant via ArenaGrid.MarkEnemyAt).
+    /// Place un ennemi a la position grille demandÃ©e. Retourne l EnemyInstance.
+    /// Ne modifie PAS la grille (IsEnemy doit Ãªtre mis avant via ArenaGrid.MarkEnemyAt).
     /// </summary>
     public EnemyInstance PlaceEnemy(CellContent enemyType, int gridX, int gridY, ArenaGrid grid)
     {
@@ -26,13 +26,13 @@ public class ArenaEnemyPlacer : MonoBehaviour
 
         if (data != null && data.prefab != null)
         {
-            // Spawn le prefab configuré (sprites, animator, behavior)
+            // Spawn le prefab configurÃ© (sprites, animator, behavior)
             go = Instantiate(data.prefab, null);
             go.transform.position = worldPos;
         }
         else
         {
-            // Fallback : création dynamique minimale
+            // Fallback : crÃ©ation dynamique minimale
             go = new GameObject($"Enemy_{enemyType}");
             go.transform.position = worldPos;
 
@@ -44,7 +44,7 @@ public class ArenaEnemyPlacer : MonoBehaviour
             col.size = Vector2.one * 0.9f;
 
             Debug.LogWarning($"<color=#FFAA00>[ArenaEnemyPlacer]</color> " +
-                             $"Pas de prefab pour {enemyType} dans EnemyDatabase — fallback minimal");
+                             $"Pas de prefab pour {enemyType} dans EnemyDatabase â€” fallback minimal");
         }
 
         var ei = go.GetComponent<EnemyInstance>();

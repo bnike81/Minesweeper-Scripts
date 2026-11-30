@@ -1,40 +1,40 @@
-using System.Collections.Generic;
+ï»¿using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// MountainConfig — une montagne composée à la main (étape 8, atelier).
+/// MountainConfig â€” une montagne composÃ©e Ã  la main (Ã©tape 8, atelier).
 ///
-/// Comme ArenaConfig (ennemis) et StageConfig (terrain), c est un asset réutilisable.
-/// Il contient une COMPOSITION de pièces de montagne de l aventure (PieceType) posées
-/// sur une petite grille d atelier à taille libre. On le « tamponne » ensuite sur un
+/// Comme ArenaConfig (ennemis) et StageConfig (terrain), c est un asset rÃ©utilisable.
+/// Il contient une COMPOSITION de piÃ¨ces de montagne de l aventure (PieceType) posÃ©es
+/// sur une petite grille d atelier Ã  taille libre. On le Â« tamponne Â» ensuite sur un
 /// stage : l empreinte marque les cases en obstacle, et le runtime pose les vraies
-/// pièces à l emplacement voulu.
+/// piÃ¨ces Ã  l emplacement voulu.
 ///
-/// Rien n est généré au hasard : la montagne est exactement celle que tu as composée.
+/// Rien n est gÃ©nÃ©rÃ© au hasard : la montagne est exactement celle que tu as composÃ©e.
 /// </summary>
 [CreateAssetMenu(menuName = "MinesweeperRPG/Mountain Config", fileName = "MountainConfig")]
 public class MountainConfig : ScriptableObject
 {
     public string displayName = "Montagne sans nom";
 
-    [Header("Grille d atelier (libre, non bornée par le stage)")]
+    [Header("Grille d atelier (libre, non bornÃ©e par le stage)")]
     [Min(1)] public int workshopWidth = 20;
     [Min(1)] public int workshopHeight = 20;
 
-    /// <summary>Une pièce posée : son type + sa case (coin bas) sur la grille d atelier.</summary>
+    /// <summary>Une piÃ¨ce posÃ©e : son type + sa case (coin bas) sur la grille d atelier.</summary>
     [System.Serializable]
     public struct Piece
     {
         public PieceType type;
         public int x;
-        public int y; // case du BAS de la pièce (les pièces hautes montent vers +y)
+        public int y; // case du BAS de la piÃ¨ce (les piÃ¨ces hautes montent vers +y)
     }
 
     public List<Piece> pieces = new List<Piece>();
 
     /// <summary>
-    /// Cases d atelier couvertes par les pièces = empreinte qui bloquera le stage.
-    /// Une pièce de hauteur h en (x,y) couvre (x, y) à (x, y+h-1).
+    /// Cases d atelier couvertes par les piÃ¨ces = empreinte qui bloquera le stage.
+    /// Une piÃ¨ce de hauteur h en (x,y) couvre (x, y) Ã  (x, y+h-1).
     /// </summary>
     public HashSet<(int, int)> Footprint()
     {
@@ -49,6 +49,6 @@ public class MountainConfig : ScriptableObject
         return set;
     }
 
-    /// <summary>Nombre de pièces (pour l UI / validation).</summary>
+    /// <summary>Nombre de piÃ¨ces (pour l UI / validation).</summary>
     public int PieceCount => pieces != null ? pieces.Count : 0;
 }

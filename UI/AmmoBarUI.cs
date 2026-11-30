@@ -1,43 +1,43 @@
-using UnityEngine;
+ï»¿using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 using System.Collections;
 
 /// <summary>
-/// AmmoBarUI — Barre de munitions CONTEXTUELLE (sous la stamina).
+/// AmmoBarUI â€” Barre de munitions CONTEXTUELLE (sous la stamina).
 ///
-/// Affiche l'icône de l'arme à distance équipée (flèche pour l'arc, javelot pour le javelot)
+/// Affiche l'icÃ´ne de l'arme Ã  distance Ã©quipÃ©e (flÃ¨che pour l'arc, javelot pour le javelot)
 /// + le nombre de munitions COURANTES (current seul). Chaque arme a son propre stock, qui
-/// bascule en switchant la sélection. Cachée en épée.
+/// bascule en switchant la sÃ©lection. CachÃ©e en Ã©pÃ©e.
 ///
-/// Piloté par EventBus : OnAmmoChanged (HeroCombat) et OnAmmoEmpty (tir à 0).
+/// PilotÃ© par EventBus : OnAmmoChanged (HeroCombat) et OnAmmoEmpty (tir Ã  0).
 ///
 /// SETUP (voir aussi l'explication fournie) :
-///   - Mets ce composant sur un objet UI TOUJOURS ACTIF (ne pas le désactiver).
-///   - Root = un ENFANT (conteneur icône+chiffre) à montrer/cacher. Si Root est laissé vide
-///     ou pointe sur CE GameObject, on ne désactive pas l'objet (sinon le composant cesserait
-///     de recevoir les events) : on masque alors seulement l'icône et le chiffre.
-///   - Icon Image = l'Image de l'icône ; Count Text = le TMP_Text du chiffre.
+///   - Mets ce composant sur un objet UI TOUJOURS ACTIF (ne pas le dÃ©sactiver).
+///   - Root = un ENFANT (conteneur icÃ´ne+chiffre) Ã  montrer/cacher. Si Root est laissÃ© vide
+///     ou pointe sur CE GameObject, on ne dÃ©sactive pas l'objet (sinon le composant cesserait
+///     de recevoir les events) : on masque alors seulement l'icÃ´ne et le chiffre.
+///   - Icon Image = l'Image de l'icÃ´ne ; Count Text = le TMP_Text du chiffre.
 /// </summary>
 public class AmmoBarUI : MonoBehaviour
 {
-    [Header("Références UI")]
-    [Tooltip("Conteneur (ENFANT recommandé) affiché/masqué selon l'arme. Vide = ce GameObject (masquage visuel seulement).")]
+    [Header("RÃ©fÃ©rences UI")]
+    [Tooltip("Conteneur (ENFANT recommandÃ©) affichÃ©/masquÃ© selon l'arme. Vide = ce GameObject (masquage visuel seulement).")]
     [SerializeField] private GameObject _root;
-    [Tooltip("Image de l'icône de munition (flèche / javelot).")]
+    [Tooltip("Image de l'icÃ´ne de munition (flÃ¨che / javelot).")]
     [SerializeField] private Image _iconImage;
     [Tooltip("Texte TMP du nombre de munitions courantes.")]
     [SerializeField] private TMP_Text _countText;
 
-    [Header("Feedback « plus de munitions »")]
+    [Header("Feedback Â« plus de munitions Â»")]
     [SerializeField, Range(0f, 15f)] private float _emptyShake = 6f;
     [SerializeField, Range(0.05f, 0.6f)] private float _emptyDuration = 0.25f;
 
     public enum AmmoChannel { Weapon, Deployable }
 
     [Header("Canal")]
-    [Tooltip("Arme = munitions épée/arc/javelot. Objet = objets déposables (piège/fumigène). " +
-             "Duplique cette barre : une en Arme, une en Objet, côte à côte.")]
+    [Tooltip("Arme = munitions Ã©pÃ©e/arc/javelot. Objet = objets dÃ©posables (piÃ¨ge/fumigÃ¨ne). " +
+             "Duplique cette barre : une en Arme, une en Objet, cÃ´te Ã  cÃ´te.")]
     [SerializeField] private AmmoChannel _channel = AmmoChannel.Weapon;
 
     private bool _selfIsRoot;
@@ -50,7 +50,7 @@ public class AmmoBarUI : MonoBehaviour
         _selfIsRoot = (_root == null || _root == gameObject);
         var shakeGo = _selfIsRoot ? gameObject : _root;
         _shakeRect = shakeGo.GetComponent<RectTransform>();
-        SetVisible(false); // caché au départ (épée), sans désactiver le composant
+        SetVisible(false); // cachÃ© au dÃ©part (Ã©pÃ©e), sans dÃ©sactiver le composant
     }
 
     private void OnEnable()
@@ -97,19 +97,19 @@ public class AmmoBarUI : MonoBehaviour
         SetVisible(visible);
     }
 
-    /// <summary>Montre/masque la barre sans jamais désactiver notre propre GameObject.</summary>
+    /// <summary>Montre/masque la barre sans jamais dÃ©sactiver notre propre GameObject.</summary>
     private void SetVisible(bool visible)
     {
         if (_selfIsRoot)
         {
-            // On ne désactive PAS ce GameObject (sinon plus d'events) : on masque les visuels.
+            // On ne dÃ©sactive PAS ce GameObject (sinon plus d'events) : on masque les visuels.
             if (_iconImage != null) _iconImage.enabled = visible && _iconImage.sprite != null;
             if (_countText != null) _countText.enabled = visible && !_hideCount;
         }
         else
         {
             _root.SetActive(visible);
-            // Épée (HideCount) : logo seul, on masque le chiffre même si le conteneur est actif.
+            // Ã‰pÃ©e (HideCount) : logo seul, on masque le chiffre mÃªme si le conteneur est actif.
             if (_countText != null) _countText.enabled = visible && !_hideCount;
         }
     }

@@ -1,13 +1,13 @@
-using UnityEngine;
+ï»¿using UnityEngine;
 
 /// <summary>
-/// Données d'un biome — sprites, prefabs, ennemis.
-/// Un ScriptableObject par biome, référencé dans BiomeDatabase.
+/// DonnÃ©es d'un biome â€” sprites, prefabs, ennemis.
+/// Un ScriptableObject par biome, rÃ©fÃ©rencÃ© dans BiomeDatabase.
 /// </summary>
 [CreateAssetMenu(fileName = "BiomeData", menuName = "MinesweeperRPG/BiomeData")]
 public class BiomeData : ScriptableObject
 {
-    [Header("=== Identité ===")]
+    [Header("=== IdentitÃ© ===")]
     public BiomeType biomeType;
     public string biomeName;
     public Color biomeColor = Color.white;
@@ -17,8 +17,8 @@ public class BiomeData : ScriptableObject
     public GameObject cellPrefab;
 
     [Header("=== Sprites Sol ===")]
-    public Sprite groundHidden;   // case cachée
-    public Sprite groundRevealed; // case révélée (vide)
+    public Sprite groundHidden;   // case cachÃ©e
+    public Sprite groundRevealed; // case rÃ©vÃ©lÃ©e (vide)
 
     [Header("=== Table d'ennemis ===")]
     public EnemySpawnTable enemySpawnTable;

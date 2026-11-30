@@ -1,10 +1,10 @@
-using UnityEngine;
+ï»¿using UnityEngine;
 using System.Collections.Generic;
 
 /// <summary>
-/// CellViewCuller — Désactive les SpriteRenderers hors caméra.
-/// Cache les références SpriteRenderer — pas de GetComponent par frame.
-/// Réduit les Draw Calls de ~815 à ~200 (seulement la zone visible).
+/// CellViewCuller â€” DÃ©sactive les SpriteRenderers hors camÃ©ra.
+/// Cache les rÃ©fÃ©rences SpriteRenderer â€” pas de GetComponent par frame.
+/// RÃ©duit les Draw Calls de ~815 Ã  ~200 (seulement la zone visible).
 /// </summary>
 public class CellViewCuller : MonoBehaviour
 {
@@ -17,10 +17,10 @@ public class CellViewCuller : MonoBehaviour
     private Camera _cam;
     private int _frameCount;
 
-    // Cache SpriteRenderer[x,y] — rempli une fois par SpawnOneCellView
+    // Cache SpriteRenderer[x,y] â€” rempli une fois par SpawnOneCellView
     private SpriteRenderer[,] _renderers;
 
-    // Dernière zone visible
+    // DerniÃ¨re zone visible
     private int _lastMinX = -1, _lastMaxX = -1, _lastMinY = -1, _lastMaxY = -1;
 
     private void Awake()
@@ -36,8 +36,8 @@ public class CellViewCuller : MonoBehaviour
     }
 
     /// <summary>
-    /// Appelé par GridManager.SpawnOneCellView pour enregistrer le SpriteRenderer.
-    /// Évite GetComponent() par frame.
+    /// AppelÃ© par GridManager.SpawnOneCellView pour enregistrer le SpriteRenderer.
+    /// Ã‰vite GetComponent() par frame.
     /// </summary>
     public void RegisterCell(int x, int y, SpriteRenderer sr)
     {
@@ -86,7 +86,7 @@ public class CellViewCuller : MonoBehaviour
         if (minX == _lastMinX && maxX == _lastMaxX &&
             minY == _lastMinY && maxY == _lastMaxY) return;
 
-        // Désactiver ce qui sort de la vue
+        // DÃ©sactiver ce qui sort de la vue
         ApplyRange(_lastMinX, _lastMaxX, _lastMinY, _lastMaxY,
                    minX, maxX, minY, maxY, false);
         // Activer ce qui entre dans la vue

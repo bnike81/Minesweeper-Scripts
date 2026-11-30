@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 using System.Collections;
@@ -204,7 +204,7 @@ public class CampfireUI : MonoBehaviour
         SetStatus("Cuisson terminee ! Glisse les steacks dans ton sac !");
         EventBus.Publish(new OnNotification
         {
-            Message = _steaksCooked + " steack(s) cuit(s) - recup�re-les !",
+            Message = _steaksCooked + " steack(s) cuit(s) - recupère-les !",
             Type = NotificationType.Item
         });
     }

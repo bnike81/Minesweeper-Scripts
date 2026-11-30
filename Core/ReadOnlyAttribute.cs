@@ -1,8 +1,8 @@
-using UnityEngine;
+ï»¿using UnityEngine;
 
 /// <summary>
-/// ReadOnlyAttribute — Affiche un champ en lecture seule dans l'Inspector.
-/// Défini ici pour être accessible dans TOUS les contextes (Editor ET Build).
+/// ReadOnlyAttribute â€” Affiche un champ en lecture seule dans l'Inspector.
+/// DÃ©fini ici pour Ãªtre accessible dans TOUS les contextes (Editor ET Build).
 /// </summary>
 public class ReadOnlyAttribute : PropertyAttribute { }
 

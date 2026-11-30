@@ -1,8 +1,8 @@
-using UnityEngine;
+ï»¿using UnityEngine;
 
 /// <summary>
-/// DeployableVisualSet — sprites du CALQUE OBJET (seul) pour la categorie « objets
-/// deposables ». Le CORPS (degaine/rengaine objet) vit sur HeroCombat et est PARTAGE par
+/// DeployableVisualSet â€” sprites du CALQUE OBJET (seul) pour la categorie Â« objets
+/// deposables Â». Le CORPS (degaine/rengaine objet) vit sur HeroCombat et est PARTAGE par
 /// toute la categorie ; seul l objet change d un DeployableVisualSet a l autre
 /// (piege a loup, fumigene, ...). Exactement le pendant de WeaponVisualSet pour les armes.
 ///

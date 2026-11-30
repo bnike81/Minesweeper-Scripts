@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 using System.Collections;
@@ -149,7 +149,7 @@ public class XPBarUI : MonoBehaviour
         UpdateText();
     }
 
-    // Caches pour �viter allocations string
+    // Caches pour éviter allocations string
     private int _lastXPText = -1, _lastXPNextText = -1, _lastLevelText = -1;
 
     private void UpdateText()

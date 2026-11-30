@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
 using TMPro;
@@ -81,7 +81,7 @@ public class DraggableItem : MonoBehaviour,
         if (_dragGhost != null) Destroy(_dragGhost);
         if (!_wasDropped)
         {
-            // Drop rat� - rien ne se passe
+            // Drop raté - rien ne se passe
         }
     }
 

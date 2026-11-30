@@ -1,5 +1,5 @@
-// ============================================================================
-// TerrainType + TerrainRules — chantier Stage Arena, etape 1
+ï»¿// ============================================================================
+// TerrainType + TerrainRules â€” chantier Stage Arena, etape 1
 //
 // Le terrain decrit ce qu EST la case, independamment de son contenu
 // (ennemi, piege) et de son etat (cachee / revelee).
@@ -9,11 +9,11 @@
 
 public enum TerrainType
 {
-    Sol = 0,         // marchable, revelable — plaine, sable, sol de grotte
-    Eau = 1,         // obstacle — mer, cote
-    Montagne = 2,    // obstacle — cases reservees par un segment de montagne
-    MurGrotte = 3,   // obstacle — mur ou pilier de grotte
-    Vide = 4         // obstacle INVISIBLE — trou / hors-cave : decoupe la grille,
+    Sol = 0,         // marchable, revelable â€” plaine, sable, sol de grotte
+    Eau = 1,         // obstacle â€” mer, cote
+    Montagne = 2,    // obstacle â€” cases reservees par un segment de montagne
+    MurGrotte = 3,   // obstacle â€” mur ou pilier de grotte
+    Vide = 4         // obstacle INVISIBLE â€” trou / hors-cave : decoupe la grille,
                      // ne s affiche pas, infranchissable, jamais revele
 }
 

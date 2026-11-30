@@ -1,4 +1,4 @@
-using UnityEngine;
+ï»¿using UnityEngine;
 using System.Collections.Generic;
 using UnityEngine.InputSystem;
 
@@ -48,7 +48,7 @@ public class HeroDeployOverlay : MonoBehaviour
         var hc = HeroCombat.Instance;
         var hero = HeroController.Instance;
 
-        // Dès que le héros se DÉPLACE, on désactive l'overlay (re-clic sur le héros pour réactiver).
+        // DÃ¨s que le hÃ©ros se DÃ‰PLACE, on dÃ©sactive l'overlay (re-clic sur le hÃ©ros pour rÃ©activer).
         if (hc != null && hero != null && hc.DeployOverlayEnabled && hero.IsMoving)
             hc.DisableDeployOverlay();
 

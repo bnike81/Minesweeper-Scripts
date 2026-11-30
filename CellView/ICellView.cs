@@ -1,6 +1,6 @@
-/// <summary>
-/// Interface commune à CellView et CellViewBase.
-/// Permet à GridManager de gérer les deux sans connaître la classe.
+ï»¿/// <summary>
+/// Interface commune Ã  CellView et CellViewBase.
+/// Permet Ã  GridManager de gÃ©rer les deux sans connaÃ®tre la classe.
 /// </summary>
 public interface ICellView
 {

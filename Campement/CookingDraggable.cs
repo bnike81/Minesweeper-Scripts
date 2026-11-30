@@ -1,10 +1,10 @@
-using UnityEngine;
+ï»¿using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
 
 /// <summary>
 /// CookingDraggable - Ghost de drag depuis un CookingSlot vers l'inventaire.
-/// Quand droppé sur un SlotUI, ajoute l'item à l'inventaire et vide le slot source.
+/// Quand droppÃ© sur un SlotUI, ajoute l'item Ã  l'inventaire et vide le slot source.
 /// </summary>
 public class CookingDraggable : MonoBehaviour
 {
@@ -19,7 +19,7 @@ public class CookingDraggable : MonoBehaviour
         SourceSlot = source;
     }
 
-    /// <summary>Appelé par SlotUI.OnDrop quand le drop réussit</summary>
+    /// <summary>AppelÃ© par SlotUI.OnDrop quand le drop rÃ©ussit</summary>
     public void OnDropped()
     {
         // Vider le slot source

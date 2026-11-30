@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using System.Collections;
 
 /// <summary>
@@ -60,7 +60,7 @@ public class ProjectileLauncher : MonoBehaviour
         if (data == null)
         {
             Debug.LogError("[Projectile] Aucune donnee pour " + type
-                + " - verifier ProjectileDatabase asset assign� sur ProjectileLauncher");
+                + " - verifier ProjectileDatabase asset assigné sur ProjectileLauncher");
             onHit?.Invoke();
             yield break;
         }

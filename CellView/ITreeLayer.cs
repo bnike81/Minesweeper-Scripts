@@ -1,8 +1,8 @@
-using UnityEngine;
+ï»¿using UnityEngine;
 
 /// <summary>
 /// Interface pour les cellules qui ont un layer d'arbres.
-/// Permet à GridManager de setter le type sans connaître la classe concrète.
+/// Permet Ã  GridManager de setter le type sans connaÃ®tre la classe concrÃ¨te.
 /// </summary>
 public interface ITreeLayer
 {

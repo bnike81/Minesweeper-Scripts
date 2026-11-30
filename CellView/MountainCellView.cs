@@ -1,21 +1,21 @@
-using UnityEngine;
+ï»¿using UnityEngine;
 
 /// <summary>
-/// MountainCellView — case du biome Montagne.
-/// Hérite de CellViewBase. Pas d'arbres ni fougères.
+/// MountainCellView â€” case du biome Montagne.
+/// HÃ©rite de CellViewBase. Pas d'arbres ni fougÃ¨res.
 /// Sprites sol montagne (roche, terre...).
 /// </summary>
 public class MountainCellView : CellViewBase
 {
     // =========================================================================
-    // Inspector — Montagne
+    // Inspector â€” Montagne
     // =========================================================================
 
     [Header("=== Sprites Montagne ===")]
-    [SerializeField] private Sprite _groundRockSprite;      // sol roche caché
-    [SerializeField] private Sprite _groundRockRevSprite;   // sol roche révélé
+    [SerializeField] private Sprite _groundRockSprite;      // sol roche cachÃ©
+    [SerializeField] private Sprite _groundRockRevSprite;   // sol roche rÃ©vÃ©lÃ©
 
-    // Ennemis montagne — à définir dans CellContent plus tard
+    // Ennemis montagne â€” Ã  dÃ©finir dans CellContent plus tard
 
     // =========================================================================
     // Init
@@ -33,5 +33,5 @@ public class MountainCellView : CellViewBase
     // Override contenu
     // =========================================================================
 
-    // ShowContentIcon — ennemis montagne à implémenter plus tard
+    // ShowContentIcon â€” ennemis montagne Ã  implÃ©menter plus tard
 }

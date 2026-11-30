@@ -1,20 +1,20 @@
-using System.Collections.Generic;
+ï»¿using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// StageRuntime — fait vivre un stage chargé dans ArenaGrid (étape 2).
+/// StageRuntime â€” fait vivre un stage chargÃ© dans ArenaGrid (Ã©tape 2).
 ///
-/// RÔLES :
-///   1. Crée une vue par case (StageCellView, provisoire).
-///   2. Fait apparaître un ennemi quand sa case est révélée — au chargement pour
-///      les cases déjà révélées, puis à chaque révélation en jeu. C est la règle
-///      « un arbre peint sur un ennemi le rend non révélé ».
-///   3. Rafraîchit les vues quand des cases sont révélées ou que les chiffres changent.
+/// RÃ”LES :
+///   1. CrÃ©e une vue par case (StageCellView, provisoire).
+///   2. Fait apparaÃ®tre un ennemi quand sa case est rÃ©vÃ©lÃ©e â€” au chargement pour
+///      les cases dÃ©jÃ  rÃ©vÃ©lÃ©es, puis Ã  chaque rÃ©vÃ©lation en jeu. C est la rÃ¨gle
+///      Â« un arbre peint sur un ennemi le rend non rÃ©vÃ©lÃ© Â».
+///   3. RafraÃ®chit les vues quand des cases sont rÃ©vÃ©lÃ©es ou que les chiffres changent.
 ///
-/// Ajouté automatiquement par CombatArena. Rien à régler dans l Inspector.
+/// AjoutÃ© automatiquement par CombatArena. Rien Ã  rÃ©gler dans l Inspector.
 ///
-/// ÉTAPE 3 (à venir) : les vraies vues de biome feront apparaître l ennemi
-/// elles-mêmes, comme dans l aventure ; ce composant ne le fera plus que pour
+/// Ã‰TAPE 3 (Ã  venir) : les vraies vues de biome feront apparaÃ®tre l ennemi
+/// elles-mÃªmes, comme dans l aventure ; ce composant ne le fera plus que pour
 /// les cases sans vraie vue.
 /// </summary>
 public class StageRuntime : MonoBehaviour
@@ -28,7 +28,7 @@ public class StageRuntime : MonoBehaviour
 
     public int SpawnedEnemyCount => _spawnedEnemies.Count;
 
-    /// <summary>Construit les vues et fait apparaître les ennemis déjà visibles.</summary>
+    /// <summary>Construit les vues et fait apparaÃ®tre les ennemis dÃ©jÃ  visibles.</summary>
     public void Build(ArenaGrid grid, Transform cellsParent, ArenaEnemyPlacer placer, float cellVisualSize)
     {
         Clear();
@@ -53,7 +53,7 @@ public class StageRuntime : MonoBehaviour
             }
         }
 
-        // Ennemis posés sur une case déjà révélée : visibles dès le départ
+        // Ennemis posÃ©s sur une case dÃ©jÃ  rÃ©vÃ©lÃ©e : visibles dÃ¨s le dÃ©part
         for (int x = 0; x < grid.Width; x++)
             for (int y = 0; y < grid.Height; y++)
                 SpawnEnemyIfRevealed(grid.GetCell(x, y));
@@ -63,7 +63,7 @@ public class StageRuntime : MonoBehaviour
         _subscribed = true;
     }
 
-    /// <summary>Détruit vues et ennemis du stage, coupe les abonnements.</summary>
+    /// <summary>DÃ©truit vues et ennemis du stage, coupe les abonnements.</summary>
     public void Clear()
     {
         if (_subscribed)
@@ -91,7 +91,7 @@ public class StageRuntime : MonoBehaviour
     }
 
     // =========================================================================
-    // Révélation
+    // RÃ©vÃ©lation
     // =========================================================================
 
     private void HandleCellsRevealed(OnCellsRevealed evt)
@@ -130,7 +130,7 @@ public class StageRuntime : MonoBehaviour
     }
 
     // =========================================================================
-    // Rafraîchissement
+    // RafraÃ®chissement
     // =========================================================================
 
     private void RefreshAll()
