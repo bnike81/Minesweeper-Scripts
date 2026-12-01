@@ -538,14 +538,21 @@ public class EnemyBehaviour : MonoBehaviour
             // libere -> piege casse, l'ennemi agit normalement ce tour
         }
 
-        // --- FUMIGENE : brouillard = perte de perception dans les DEUX sens. ---
-        //   Ennemi DANS la fumee = aveugle ; HEROS dans la fumee = invisible pour lui.
+        // --- PERTE DE PERCEPTION, DANS LES DEUX SENS. ---
+        //   Cet ennemi est AVEUGLE (statut « cecite ») : il ne voit plus.
+        //   Ou le HEROS est DISSIMULE (statut « dissimulation ») : il ne se voit plus.
         //   Dans les deux cas : AUCUNE reaction ce tour (ni "!", ni deplacement, ni attaque).
         //   Surprise "?" (couleur reglable, violet) UNE SEULE FOIS, au moment ou l'ennemi
         //   se retrouve pris dans le brouillard.
-        bool blindedSelf = SmokeEffect.IsBlinded(_ei.GridX, _ei.GridY);
+        //
+        // Chantier ③ 3c : on interroge les STATUTS, plus la zone de fumee. C'etait
+        // SmokeEffect.IsBlinded(_ei.GridX, _ei.GridY) et SmokeEffect.IsHeroHidden().
+        // Le fumigene reste la seule chose qui pose ces statuts aujourd'hui, mais ce
+        // bloc n'a plus besoin de le savoir : un sort de cecite ou une cape de
+        // dissimulation passeront ici sans qu'on y retouche.
+        bool blindedSelf = _ei.IsBlinded;
         if (!blindedSelf) _smokeSurpriseShown = false;   // plus aveugle -> rearme la surprise
-        if (blindedSelf || SmokeEffect.IsHeroHidden())
+        if (blindedSelf || StatusHolder.HeroIsHidden)
         {
             if (blindedSelf && !_smokeSurpriseShown)
             {

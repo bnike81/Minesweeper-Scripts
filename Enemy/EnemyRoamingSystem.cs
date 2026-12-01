@@ -153,14 +153,14 @@ public class EnemyRoamingSystem : MonoBehaviour
     private void OnEnable()
     {
         EventBus.Subscribe<OnCellsRevealed>(OnCellsRevealed);
-        EventBus.Subscribe<OnHeroActionPerformed>(OnHeroAction);
+        EventBus.Subscribe<OnHeroActionComplete>(OnHeroAction);
         EventBus.Subscribe<OnRunStarted>(OnRunStarted);
     }
 
     private void OnDisable()
     {
         EventBus.Unsubscribe<OnCellsRevealed>(OnCellsRevealed);
-        EventBus.Unsubscribe<OnHeroActionPerformed>(OnHeroAction);
+        EventBus.Unsubscribe<OnHeroActionComplete>(OnHeroAction);
         EventBus.Unsubscribe<OnRunStarted>(OnRunStarted);
     }
 
@@ -189,10 +189,22 @@ public class EnemyRoamingSystem : MonoBehaviour
 
     /// <summary>
     /// Appelee quand le heros effectue une action validee (clic → deplacement,
-    /// revelation, collecte, interaction). Publie par HeroController.Update().
-    /// Couvre TOUS les types de clics en mode libre.
+    /// revelation, collecte, interaction).
+    ///
+    /// HORLOGE UNIFIEE (chantier ③, sous-etape 3a) : on ecoute desormais
+    /// OnHeroActionComplete — l action TERMINEE — et non plus
+    /// OnHeroActionPerformed, qui est publie au CLIC. Les ennemis caches partaient
+    /// donc en ronde pendant que le heros marchait encore. Ils bougent maintenant
+    /// une fois son action finie, sur la meme horloge que les statuts et les effets
+    /// deposables : une seule regle de tour dans tout le jeu.
+    ///
+    /// L ETALEMENT EST PRESERVE : il ne depend pas de cet evenement. Il vient des
+    /// vagues internes (_waveCount lots, delai aleatoire _waveDelayMin a
+    /// _waveDelayMax entre chaque) et des cooldowns par case (_roamCooldowns). Cet
+    /// evenement ne fait que LANCER le cycle ; la dispersion naturelle, elle, reste
+    /// entierement dans ExecuteRoamingWaves.
     /// </summary>
-    private void OnHeroAction(OnHeroActionPerformed _)
+    private void OnHeroAction(OnHeroActionComplete _)
     {
         // En combat, seul NotifyCombatTurnComplete compte
         if (TurnManager.Instance != null && TurnManager.Instance.IsActive)

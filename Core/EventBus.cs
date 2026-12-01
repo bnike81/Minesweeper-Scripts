@@ -111,5 +111,22 @@ public struct OnTurnStateChanged { public TurnState OldState, NewState; }
 /// <summary>L endurance du heros a change.</summary>
 public struct OnStaminaChanged { public int Current, Max; }
 
+// ---- Statuts (chantier ③) ---------------------------------------------------
+/// <summary>
+/// Un statut vient d etre applique, renouvele, decompte ou retire sur une
+/// creature. Applied = false signifie retire ou expire.
+///
+/// Publie par StatusHolder a chaque changement, pour que l interface puisse
+/// afficher les icones de statut plus tard sans qu on ait a y revenir. Personne
+/// ne le consomme en sous-etape 3a, et c est voulu.
+/// </summary>
+public struct OnStatusChanged
+{
+    public GameObject Target;
+    public string Id;
+    public bool Applied;
+    public int RemainingTurns;
+}
+
 // Publie avant placement dangers lors d'une extension de grille
 public struct OnGridExtending { public int OldHeight, NewHeight, Level, Width; }

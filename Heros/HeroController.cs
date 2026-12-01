@@ -80,7 +80,37 @@ public class HeroController : MonoBehaviour
         set { if (_state != null) _state.IsUILocked = value; }
     }
 
-    public void SetGridPosition(Vector2Int pos) => _gridPos = pos;
+    /// <summary>
+    /// LE point de passage unique de la case du heros. Toute ecriture de _gridPos
+    /// passe par ici — y compris l'apparition, la teleportation en grotte et les
+    /// deplacements.
+    ///
+    /// ─── POURQUOI C'EST DEVENU LE SEUL CHEMIN (chantier ③ 3c) ───
+    ///
+    /// _gridPos etait ecrit directement a cinq endroits, dont les DEUX vrais
+    /// chemins de deplacement (fin de MoveToCell, et chaque segment de
+    /// MoveAlongSegments). SetGridPosition, lui, n'etait appele que par le
+    /// placement en arene et les atterrissages de saut.
+    ///
+    /// Tant que c'etait une simple affectation, ca ne se voyait pas. Mais des qu'un
+    /// systeme doit REAGIR au changement de case — ici la dissimulation dans le
+    /// fumigene — un crochet pose sur SetGridPosition aurait manque tous les
+    /// deplacements normaux. Les quatre ecritures directes ont donc ete routees
+    /// ici ; aucune ne faisait autre chose qu'affecter _gridPos, donc le
+    /// comportement est inchange.
+    ///
+    /// Les chantiers suivants (secteurs, sauvegarde, quetes) auront besoin de ce
+    /// point unique : c'est la qu'on saura ou se trouve le heros.
+    /// </summary>
+    public void SetGridPosition(Vector2Int pos)
+    {
+        _gridPos = pos;
+
+        // Fumigene : poser ou retirer le statut « dissimulation » selon que la
+        // nouvelle case soit dans un nuage ou non.
+        SmokeEffect.RefreshHero();
+    }
+
     public void RestoreIdleSprite() => SetIdleSprite();
 
     /// <summary>
@@ -89,7 +119,7 @@ public class HeroController : MonoBehaviour
     /// </summary>
     public void TeleportToCave(int gridX, int gridY, Vector3 worldPos)
     {
-        _gridPos = new Vector2Int(gridX, gridY);
+        SetGridPosition(new Vector2Int(gridX, gridY));   // 3c : etait _gridPos = ...
         transform.position = worldPos;
         _state.IsMoving = false;
         _state.IsCalculating = false;
@@ -179,7 +209,7 @@ public class HeroController : MonoBehaviour
     {
         if (_state == null || _state.HasAppeared) return;
         _state.HasAppeared = true;
-        _gridPos = new Vector2Int(e.X, e.Y);
+        SetGridPosition(new Vector2Int(e.X, e.Y));       // 3c : etait _gridPos = ...
         transform.position = GridToWorld(_gridPos);
         if (_sr != null) _sr.enabled = true;
         SetIdleSprite();
@@ -756,7 +786,7 @@ public class HeroController : MonoBehaviour
             }
 
             transform.position = to;
-            _gridPos = target;
+            SetGridPosition(target);                     // 3c : etait _gridPos = ...
             _state.IsMoving = false;
             _runFrame = 0;
             SetIdleSprite();
@@ -1098,7 +1128,10 @@ public class HeroController : MonoBehaviour
                 }
 
                 transform.position = wTo;
-                _gridPos = cellTo;
+                // 3c : etait _gridPos = cellTo. Appele a CHAQUE segment, donc la
+                // dissimulation suit le heros case par case pendant qu'il traverse
+                // un nuage — exactement comme l'ancienne lecture positionnelle.
+                SetGridPosition(cellTo);
             }
         }
 

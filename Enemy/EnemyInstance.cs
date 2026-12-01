@@ -111,33 +111,101 @@ public class EnemyInstance : MonoBehaviour,
 
         // Piege deposable (piege a loup) : notifier une eventuelle entree sur une case piegee.
         BattlefieldEffectRegistry.NotifyEnemyEntered(this, x, y);
+
+        // Fumigene (chantier ③ 3c) : poser ou retirer le statut « cecite » selon que
+        // la nouvelle case soit dans un nuage ou non.
+        //
+        // POURQUOI UN APPEL DIRECT et pas le crochet generique OnEnemyEntered du
+        // registre : le registre indexe un effet par UNE case, celle ou il a ete
+        // pose, alors qu'un fumigene couvre 3x3 — les huit cases autour du centre ne
+        // sont pas dans son index. Et il ne notifie que les ENTREES, jamais les
+        // sorties, alors qu'ici il faut aussi retirer le statut quand l'ennemi
+        // quitte le nuage.
+        SmokeEffect.Refresh(this);
     }
 
     // =========================================================================
     // Piege a loup (effet deposable) - etat de piegeage
+    //
+    // ─── CHANTIER ③ 3b : L ENTRAVE EST UN STATUT ──────────────────────────────
+    //
+    // Avant, l entrave existait sous DEUX formes selon le camp :
+    //
+    //   heros  : une phase de machine a etats (HeroPhase.Trapped), posee par le
+    //            piege lui-meme via SetLockedPhase.
+    //   ennemi : deux champs ici — _activeTrap et TrapStruggleCount.
+    //
+    // Un seul effet de jeu, deux mecanismes sans rapport. Desormais les deux
+    // camps portent le meme statut « entrave » (StatusHolder), et c est lui qui
+    // repond a « cette creature peut-elle agir ».
+    //
+    // CE QUI RESTE ICI, ET POURQUOI : la REFERENCE au piege. EnemyBehaviour en a
+    // besoin pour appeler WolfTrapEffect.ResolveStruggle — le jet de 50 %, les
+    // degats et la destruction du piege sont des regles du PIEGE, pas du statut.
+    // Un statut dit « ne peut pas agir » ; il ne sait pas comment on s en libere.
+    //
+    // CE QUI DISPARAIT : TrapStruggleCount. Il etait remis a zero a chaque
+    // SetTrapped/ClearTrap et n etait JAMAIS relu, nulle part — un compteur mort
+    // depuis que la resolution du debattement est passee dans WolfTrapEffect.
     // =========================================================================
 
-    /// <summary>Nombre de tours de debattement deja tentes (0 = tour d'arrivee).</summary>
-    [System.NonSerialized] public int TrapStruggleCount;
     private DeployableEffect _activeTrap;
+    private StatusHolder _status;
 
     /// <summary>L'ennemi est-il actuellement pris dans un piege ?</summary>
-    public bool IsTrapped => _activeTrap != null;
+    /// <remarks>
+    /// Repond d'apres le STATUT, pas d'apres _activeTrap : c'est le statut qui
+    /// fait autorite sur « peut-il agir », pour le heros comme pour les ennemis.
+    /// Lecture seule — on ne cree pas le porteur ici : un ennemi jamais entrave
+    /// n'a pas besoin de composant.
+    /// </remarks>
+    public bool IsTrapped
+    {
+        get
+        {
+            if (_status == null) _status = GetComponent<StatusHolder>();
+            return _status != null && _status.Has(StatusCatalog.Entrave);
+        }
+    }
+
     /// <summary>Piege courant (null si libre). Caste en WolfTrapEffect pour la resolution.</summary>
     public DeployableEffect ActiveTrap => _activeTrap;
+
+    /// <summary>
+    /// L'ennemi est-il aveugle — incapable de percevoir le heros ? (chantier ③ 3c)
+    ///
+    /// Remplace SmokeEffect.IsBlinded(GridX, GridY) chez les appelants. La
+    /// difference n'est pas cosmetique : on demande son etat a la CREATURE au lieu
+    /// de deduire son etat de la case ou elle se tient. Un sort, une fleche ou une
+    /// malediction peuvent donc aveugler sans fumee, ce qui etait impossible avant.
+    ///
+    /// Pose et retire par SmokeEffect.Refresh, appele a chaque changement de case et
+    /// a chaque naissance ou dissipation de nuage. Lecture seule, sans creation de
+    /// porteur : un ennemi qui n'a jamais rien subi n'a pas besoin du composant.
+    /// </summary>
+    public bool IsBlinded
+    {
+        get
+        {
+            if (_status == null) _status = GetComponent<StatusHolder>();
+            return _status != null && _status.BlocksPerception;
+        }
+    }
 
     /// <summary>Marque l'ennemi comme piege (appele par le piege a l'arrivee).</summary>
     public void SetTrapped(DeployableEffect trap)
     {
         _activeTrap = trap;
-        TrapStruggleCount = 0;
+        _status = StatusHolder.For(gameObject);   // cree le porteur a la demande
+        if (_status != null) _status.Apply(StatusCatalog.EntraveData);
     }
 
     /// <summary>Libere l'ennemi (piege casse / desamorce).</summary>
     public void ClearTrap()
     {
         _activeTrap = null;
-        TrapStruggleCount = 0;
+        if (_status == null) _status = GetComponent<StatusHolder>();
+        if (_status != null) _status.Remove(StatusCatalog.Entrave);
     }
 
     /// <summary>Degat de piege (DEMI-COEURS), sans sequence d'attaque joueur : shake + degats.</summary>
@@ -213,6 +281,14 @@ public class EnemyInstance : MonoBehaviour,
         _sr = GetComponent<SpriteRenderer>()
            ?? GetComponentInChildren<SpriteRenderer>();
         if (_sr != null) _originalColor = _sr.color;
+
+        // Fumigene (chantier ③ 3c) : un ennemi peut APPARAITRE dans un nuage deja
+        // pose — on revele une case couverte par la fumee. Tous les chemins de
+        // spawn (CellView, UnderGroundCellView, BeachCellView, ForestCellView,
+        // ArenaEnemyPlacer) passent les coordonnees ICI et n'appellent jamais
+        // SetGridPosition ensuite, donc sans cette ligne un tel ennemi ne serait
+        // jamais aveugle.
+        SmokeEffect.Refresh(this);
 
         SetupHealthBar();
         CreateNameLabel();

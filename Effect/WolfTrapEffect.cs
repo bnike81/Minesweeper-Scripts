@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using UnityEngine;
 
 /// <summary>
@@ -112,8 +112,23 @@ public class WolfTrapEffect : DeployableEffect, IHeroTrap
         if (_sr != null && _sprungSprite != null) _sr.sprite = _sprungSprite;
 
         EventBus.Publish(new OnPlayerDamaged { DamageHalfHearts = _struggleHalfHearts });
-        if (HeroState.Instance != null)
-            HeroState.Instance.SetLockedPhase(true, HeroPhase.Trapped, "WolfTrapEffect.hero");
+
+        // ─── Chantier ③ 3b : le STATUT verrouille, plus le piege ──────────────
+        //
+        // Avant : SetLockedPhase(true, HeroPhase.Trapped, ...) appele directement
+        // ici. Le piege posait donc lui-meme une phase de machine a etats, alors
+        // que du cote des ennemis le meme effet passait par deux champs de
+        // EnemyInstance. Deux mecanismes pour un seul effet de jeu.
+        //
+        // Maintenant : on pose le statut « entrave », et StatusHolder pilote le
+        // verrou. Le comportement visible est identique, mais l entrave est enfin
+        // la MEME chose pour le heros et pour les ennemis — c est ce qui permettra
+        // a un sort d entraver sans retoucher ni le piege ni la FSM.
+        //
+        // Aucun asset a preparer : StatusCatalog fabrique l entrave en code.
+        var holder = StatusHolder.Hero;
+        if (holder != null) holder.Apply(StatusCatalog.EntraveData);
+
         EventBus.Publish(new OnNotification
         {
             Message = "PIEGE ! Cliquer pour se liberer...",
@@ -130,8 +145,10 @@ public class WolfTrapEffect : DeployableEffect, IHeroTrap
         if (!free)
             EventBus.Publish(new OnPlayerDamaged { DamageHalfHearts = _struggleHalfHearts });
 
-        if (HeroState.Instance != null)
-            HeroState.Instance.SetLockedPhase(false, HeroPhase.Trapped, "WolfTrapEffect.hero.free");
+        // Retirer le statut relache le verrou (voir StatusHolder.RefreshActionLock).
+        var holder = StatusHolder.Hero;
+        if (holder != null) holder.Remove(StatusCatalog.Entrave);
+
         EventBus.Publish(new OnNotification
         {
             Message = "Libere du piege !",

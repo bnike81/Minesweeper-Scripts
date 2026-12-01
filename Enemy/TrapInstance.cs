@@ -174,10 +174,12 @@ public class TrapInstance : MonoBehaviour, IHeroTrap
         // Infliger degats
         DamageHero();
 
-        // v13 Jour 7 : routage via SetLockedPhase avec phase Trapped
-        if (HeroState.Instance != null)
-            HeroState.Instance.SetLockedPhase(
-                true, HeroPhase.Trapped, "TrapInstance.TriggerSequence");
+        // Chantier ③ 3b : le statut « entrave » verrouille, plus ce piege.
+        // Etait un SetLockedPhase(true, HeroPhase.Trapped) direct. Meme effet
+        // visible, mais une seule source de verite pour « le heros peut-il agir »,
+        // partagee avec le piege a loup et avec les ennemis.
+        var holderTrap = StatusHolder.Hero;
+        if (holderTrap != null) holderTrap.Apply(StatusCatalog.EntraveData);
 
         // Garder en etat Closing pour signaler que c'est actif
         // (pas Closed qui signifie desamorce)
@@ -216,10 +218,9 @@ public class TrapInstance : MonoBehaviour, IHeroTrap
         if (_sr != null && _spriteClosed != null)
             _sr.sprite = _spriteClosed;
 
-        // v13 Jour 7 : sortie Trapped → Idle via SetLockedPhase
-        if (HeroState.Instance != null)
-            HeroState.Instance.SetLockedPhase(
-                false, HeroPhase.Trapped, "TrapInstance.Disarm");
+        // Chantier ③ 3b : retirer le statut relache le verrou (Trapped → Idle).
+        var holderFree = StatusHolder.Hero;
+        if (holderFree != null) holderFree.Remove(StatusCatalog.Entrave);
 
         EventBus.Publish(new OnNotification
         {

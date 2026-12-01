@@ -6,8 +6,37 @@ using UnityEngine;
 /// nuage sur une zone 1x1 ou 3x3 (toggle Inspector) centree sur la case cible.
 ///
 /// EFFET : tout ennemi (y compris VOLANT) dont la case est DANS la fumee est AVEUGLE (perte de
-/// perception) -> a son tour il reste passif ("?"). Interroge via SmokeEffect.IsBlinded(x,y),
-/// appele en tete de EnemyBehaviour.TakeTurn.
+/// perception) -> a son tour il reste passif ("?"). Et le HEROS dans la fumee est DISSIMULE :
+/// plus aucun ennemi ne le percoit, ou qu'il se trouve sur la grille.
+///
+/// ─── CHANTIER ③ 3c : DEUX STATUTS, PLUS DEUX INTERROGATIONS DE ZONE ───
+///
+/// Avant, ces deux effets se lisaient sur la POSITION, via SmokeEffect.IsBlinded(x,y) et
+/// SmokeEffect.IsHeroHidden(), interroges depuis TurnManager (3 sites) et EnemyBehaviour
+/// (2 sites). Personne n'« etait » aveugle : on l'etait tant qu'on se tenait dans la fumee.
+/// Consequence : aucun sort, aucune fleche, aucune malediction ne pouvait aveugler sans
+/// poser un nuage de fumee.
+///
+/// Maintenant, la fumee POSE deux statuts et les RETIRE :
+///
+///     ennemi dans la fumee -> statut « cecite »        (StatusHolder.BlocksPerception)
+///     heros  dans la fumee -> statut « dissimulation » (StatusHolder.HeroIsHidden)
+///
+/// C'etaient bien DEUX mecaniques melangees dans une seule fonction : la fumee ne rend pas
+/// les ennemis aveugles a distance, elle CACHE le heros. L'une est un etat de l'ennemi,
+/// l'autre un etat du heros.
+///
+/// La ZONE reste l'autorite du nuage — c'est elle qui dit qui est dedans — mais elle n'est
+/// plus la reponse a « cette creature percoit-elle ». Ce fichier est desormais le seul a
+/// consulter _cells ; TurnManager et EnemyBehaviour ne referencent plus SmokeEffect du tout.
+///
+/// Les statuts sont SANS DUREE (durationTurns = 0, voir StatusCatalog) et pilotes par la
+/// position : poses a l'entree, retires a la sortie et a la dissipation. Le comportement en
+/// jeu est donc inchange — sortir du nuage rend la vue immediatement, comme avant.
+///
+/// DEUX NUAGES QUI SE CHEVAUCHENT : le retrait ne se fait jamais en aveugle. Refresh()
+/// RE-INTERROGE IsBlinded, donc une case encore couverte par une AUTRE fumee garde son
+/// statut quand la premiere se dissipe.
 ///
 /// DUREE : _durationTurns tours ennemis (decrementes par BattlefieldEffectRegistry.TickAll,
 /// branche dans TurnManager). Dissipation a 0. Filet temps-reel anti-fumee persistante.
@@ -59,6 +88,12 @@ public class SmokeEffect : DeployableEffect
         BuildCells();
         BuildQuads();
         if (!_active.Contains(this)) _active.Add(this);
+
+        // La fumee apparait : poser « cecite » sur les ennemis deja dedans et
+        // « dissimulation » sur le heros s'il y est. RefreshAll re-interroge la
+        // zone pour tout le monde, donc il couvre aussi le cas du nuage pose
+        // PAR-DESSUS un autre.
+        RefreshAll();
         AnnounceSurpriseToEnemiesInside();
     }
 
@@ -76,6 +111,86 @@ public class SmokeEffect : DeployableEffect
             var beh = e.GetComponent<EnemyBehaviour>();
             if (beh != null) beh.ShowSmokeSurprise();
         }
+    }
+
+    // =========================================================================
+    // Synchronisation zone -> statuts (chantier ③ 3c)
+    //
+    // Trois declencheurs, et trois seulement :
+    //   - une fumee apparait ou se dissipe  -> RefreshAll()
+    //   - un ennemi change de case          -> Refresh(enemy), depuis
+    //                                          EnemyInstance.SetGridPosition
+    //   - le heros change de case           -> RefreshHero(), depuis
+    //                                          HeroController.SetGridPosition
+    //
+    // Pas de balayage par tour : rien ne peut entrer ou sortir d'un nuage sans
+    // passer par l'un de ces trois evenements. C'est aussi pour cela que les
+    // ecritures directes de _gridPos dans HeroController ont ete routees par
+    // SetGridPosition — sans quoi la dissimulation n'aurait jamais ete posee lors
+    // d'un deplacement normal.
+    // =========================================================================
+
+    /// <summary>
+    /// Aligne le statut « cecite » d'UN ennemi sur la zone. Appele quand cet
+    /// ennemi change de case, et pour chacun quand une fumee nait ou se dissipe.
+    /// </summary>
+    public static void Refresh(EnemyInstance enemy)
+    {
+        if (enemy == null) return;
+
+        // Re-interrogation de la zone : c'est ce qui rend le retrait correct quand
+        // deux nuages se chevauchent. Si une autre fumee couvre encore la case, le
+        // statut reste.
+        bool inSmoke = !enemy.IsDead && IsBlinded(enemy.GridX, enemy.GridY);
+
+        if (inSmoke)
+        {
+            var holder = StatusHolder.For(enemy.gameObject);
+            if (holder != null) holder.Apply(StatusCatalog.CeciteData);
+        }
+        else
+        {
+            // Lecture seule : ne pas creer de porteur pour un ennemi qui n'a jamais
+            // rien subi.
+            var holder = enemy.GetComponent<StatusHolder>();
+            if (holder != null) holder.Remove(StatusCatalog.Cecite);
+        }
+    }
+
+    /// <summary>Aligne le statut « dissimulation » du heros sur la zone.</summary>
+    public static void RefreshHero()
+    {
+        var hero = HeroController.Instance;
+        if (hero == null) return;
+
+        if (IsBlinded(hero.GridPosition.x, hero.GridPosition.y))
+        {
+            var holder = StatusHolder.Hero;
+            if (holder != null) holder.Apply(StatusCatalog.DissimulationData);
+        }
+        else
+        {
+            var holder = hero.GetComponent<StatusHolder>();
+            if (holder != null) holder.Remove(StatusCatalog.Dissimulation);
+        }
+    }
+
+    /// <summary>
+    /// Re-evalue tout le monde contre les fumees actives. Appele quand une fumee
+    /// nait ou se dissipe — les deux seuls moments ou l'etat de plusieurs
+    /// creatures peut changer d'un coup sans qu'aucune n'ait bouge.
+    /// </summary>
+    public static void RefreshAll()
+    {
+        var all = EnemyInstance.All;
+        if (all != null)
+        {
+            // Copie defensive : Apply publie OnStatusChanged, et un abonne pourrait
+            // toucher a la liste.
+            var snapshot = all.ToArray();
+            for (int i = 0; i < snapshot.Length; i++) Refresh(snapshot[i]);
+        }
+        RefreshHero();
     }
 
     private void BuildCells()
@@ -136,16 +251,42 @@ public class SmokeEffect : DeployableEffect
 
     private void Dissipate()
     {
+        // ORDRE IMPORTANT : se retirer des fumees actives AVANT de rafraichir, pour
+        // que IsBlinded ne compte plus ce nuage-ci. Sinon le statut resterait pose
+        // sur tout le monde.
         _active.Remove(this);
+        RefreshAll();
         Remove(); // desenregistre du registre + Destroy(gameObject) -> detruit les quads enfants
     }
 
     private void OnDestroy()
     {
-        _active.Remove(this);
+        // Filet : une fumee detruite autrement que par Dissipate (regeneration de
+        // grille via BattlefieldEffectRegistry.ClearAll, chargement de scene) ne
+        // doit pas laisser des creatures aveugles pour toujours.
+        //
+        // _active.Remove renvoie vrai seulement si ce nuage y etait encore, donc on
+        // ne rafraichit pas deux fois apres Dissipate.
+        if (_active.Remove(this)) RefreshAll();
     }
 
-    /// <summary>Une case est-elle couverte par une fumee active (sur le calque de grille actif) ?</summary>
+    /// <summary>
+    /// Une case est-elle couverte par une fumee active (sur le calque de grille actif) ?
+    ///
+    /// ATTENTION : c'est une question de ZONE, plus la reponse a « cette creature
+    /// percoit-elle ». Depuis la 3c, cette methode ne sert qu'a Refresh/RefreshHero
+    /// ci-dessus pour poser et retirer les statuts. Les consommateurs
+    /// (TurnManager, EnemyBehaviour) interrogent EnemyInstance.IsBlinded et
+    /// StatusHolder.HeroIsHidden — ne pas les ramener ici, sinon un sort de cecite
+    /// sans fumee redeviendrait impossible.
+    ///
+    /// DETTE CONNUE : le filtre sur ActiveGrid.Layer rend ce test dependant du
+    /// calque COURANT, donc une fumee posee en grotte cesse de couvrir ses cases si
+    /// on remonte en surface, et les recouvre en redescendant. Le symptome a
+    /// disparu du jeu — le statut est porte par la creature, il ne se relit pas —
+    /// mais le defaut est toujours la si quelqu'un appelle cette methode pendant un
+    /// changement de calque. A traiter avec le chantier ⑧.
+    /// </summary>
     public static bool IsBlinded(int x, int y)
     {
         if (_active.Count == 0) return false;
@@ -160,13 +301,15 @@ public class SmokeEffect : DeployableEffect
         return false;
     }
 
-    /// <summary>Le HEROS est-il dans une fumee active ? (il devient alors invisible aux ennemis).</summary>
-    public static bool IsHeroHidden()
-    {
-        var hero = HeroController.Instance;
-        if (hero == null) return false;
-        return IsBlinded(hero.GridPosition.x, hero.GridPosition.y);
-    }
+    // IsHeroHidden() a ete SUPPRIMEE en 3c. Elle repondait « le heros est-il dans
+    // une fumee », ce qui melangeait la cause (le nuage) et l'effet (le heros n'est
+    // plus percu). La question se pose maintenant au heros lui-meme :
+    //
+    //     StatusHolder.HeroIsHidden
+    //
+    // ce qui permettra a une cape ou a un sort de dissimuler sans fumee. Les trois
+    // appels de TurnManager et celui de EnemyBehaviour ont ete migres ; plus rien
+    // dans le projet ne referencait cette methode.
 
     private static void EnsureSprite()
     {

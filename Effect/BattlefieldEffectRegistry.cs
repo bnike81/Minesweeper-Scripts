@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -32,11 +32,28 @@ public class BattlefieldEffectRegistry : MonoBehaviour
     {
         EventBus.Subscribe<OnGridGenerated>(OnGridGeneratedEvt);
         EventBus.Subscribe<OnRunStarted>(OnRunStartedEvt);
-        // Un tour = une action du heros (attaque OU deplacement), en combat COMME en mode libre.
-        // -> les effets a duree (fumigene) decrementent a chaque action, sans rester prolonges
-        //    en mode libre.
+
+        // ─── UNE SEULE horloge : l action TERMINÉE (chantier ③, sous-étape 3a) ──
+        //
+        // Un tour = une action du héros terminée (déplacement, révélation, attaque,
+        // tir), en combat COMME en mode libre. Dégainer une arme ou poser un objet
+        // déposable sont des préparatifs gratuits : ils ne publient aucun de ces
+        // événements, donc ils ne décomptent rien — c était déjà le cas.
+        //
+        // BUG CORRIGÉ ICI : on écoutait AUSSI OnHeroActionPerformed, et on
+        // décomptait sur les deux. Or les deux événements ne veulent pas dire la
+        // même chose :
+        //
+        //     OnHeroActionPerformed -> l action est ENGAGÉE, publié au clic
+        //     OnHeroActionComplete  -> l action est TERMINÉE, le tour est consommé
+        //
+        // Un déplacement publie Performed au clic PUIS Complete à l arrivée ; un
+        // tir fait de même. Le fumigène perdait donc 2 tours par action, et une
+        // fumée réglée à 3 tours ne durait qu une action et demie.
+        //
+        // StatusRegistry utilise exactement la même horloge, pour que les durées de
+        // statuts et celles des effets déposables soient comparables.
         EventBus.Subscribe<OnHeroActionComplete>(OnHeroActed);
-        EventBus.Subscribe<OnHeroActionPerformed>(OnHeroActedPerf);
     }
 
     private void OnDisable()
@@ -44,13 +61,11 @@ public class BattlefieldEffectRegistry : MonoBehaviour
         EventBus.Unsubscribe<OnGridGenerated>(OnGridGeneratedEvt);
         EventBus.Unsubscribe<OnRunStarted>(OnRunStartedEvt);
         EventBus.Unsubscribe<OnHeroActionComplete>(OnHeroActed);
-        EventBus.Unsubscribe<OnHeroActionPerformed>(OnHeroActedPerf);
     }
 
     private void OnGridGeneratedEvt(OnGridGenerated e) => ClearAll();
     private void OnRunStartedEvt(OnRunStarted e) => ClearAll();
     private void OnHeroActed(OnHeroActionComplete e) => TickAll();
-    private void OnHeroActedPerf(OnHeroActionPerformed e) => TickAll();
 
     // --- API publique -------------------------------------------------------
 
