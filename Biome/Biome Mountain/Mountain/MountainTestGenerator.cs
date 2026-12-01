@@ -56,7 +56,7 @@ public class MountainTestGenerator : MonoBehaviour
     {
         if (_wfc == null || _wfc.Placements.Count == 0) return;
 
-        float cs = 1.063f; // CellStep
+        float cs = GridGeometry.CellStep; // source de verite du projet
         if (GridManager.Instance != null) cs = GridManager.Instance.CellStep;
 
         foreach (var p in _wfc.Placements)

@@ -418,7 +418,7 @@ public class CellView : MonoBehaviour, IPointerClickHandler, ICellView
         if (_cell == null) return;
 
         var gm = GridManager.Instance;
-        float cs = gm?.CellStep ?? 1.05f;
+        float cs = gm?.CellStep ?? GridGeometry.CellStep;
         var pos = new UnityEngine.Vector2Int(_cell.X, _cell.Y);
 
         // Spawner a la RACINE (pas enfant de CellView)

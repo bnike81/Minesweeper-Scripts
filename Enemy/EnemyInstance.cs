@@ -272,7 +272,7 @@ public class EnemyInstance : MonoBehaviour,
             heroGrid = grid.WorldToGrid(hero.transform.position);
         else
         {
-            float cs = GridManager.Instance?.CellStep ?? 1.05f;
+            float cs = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
             heroGrid = new Vector2Int(
                 Mathf.RoundToInt(hero.transform.position.x / cs),
                 Mathf.RoundToInt(hero.transform.position.y / cs));
@@ -473,17 +473,19 @@ public class EnemyInstance : MonoBehaviour,
             Type = NotificationType.Item
         });
 
-        // Actualiser les nombres dans la bonne grille (surface ou cave)
-        if (CaveManager.Instance != null && CaveManager.Instance.IsInCave)
-        {
-            var ug = UndergroundGrid.Instance;
-            if (ug != null) ug.OnEnemyDefeated(_gridX, _gridY);
-        }
-        else
-        {
-            var gm = GridManager.Instance;
-            if (gm != null) gm.OnEnemyDefeated(_gridX, _gridY);
-        }
+        // Actualiser la grille ACTIVE : elle vide la case et recalcule ses nombres.
+        //
+        // Chantier ②, phase 2b. Avant, cet endroit testait CaveManager.IsInCave et
+        // envoyait tout le reste à GridManager — donc, EN ARÈNE, la mort d un ennemi
+        // était notifiée à la grille de SURFACE aux coordonnées de l arène : elle y
+        // vidait une case et y recalculait les adjacences, pendant qu ArenaGrid, elle,
+        // n apprenait jamais la mort. C est la cause de la resynchronisation de
+        // rattrapage d ArenaGrid (ResyncEnemyContent) et de son commentaire « selon la
+        // version de EnemyInstance.Die la grille d arène n est pas toujours prévenue ».
+        //
+        // OnEnemyDefeated étant désormais dans IGridContext, un seul appel suffit et
+        // chaque grille fait ce qui la concerne — y compris ne rien faire en intérieur.
+        ActiveGrid.Current?.OnEnemyDefeated(_gridX, _gridY);
 
         StartCoroutine(DeathAnimation());
 
@@ -492,38 +494,15 @@ public class EnemyInstance : MonoBehaviour,
         if (_sm != null) _sm.TryTransitionTo(EnemyPhase.Dead, "EnemyInstance.Die");
     }
 
-    /// <summary>
-    /// Notifie la grille active que cet ennemi est vaincu.
-    /// Fonctionne pour MainGrid, UndergroundGrid, ArenaGrid et future grid.
-    /// </summary>
-    private void NotifyEnemyDefeatedToActiveGrid()
-    {
-        var active = ActiveGrid.Current;
-        if (active == null) return;
-
-        // Marquer la case Empty dans la grille active
-        var cell = active.GetCell(_gridX, _gridY);
-        if (cell != null) cell.Content = CellContent.Empty;
-
-        // Dispatcher selon le type concret (OnEnemyDefeated n est pas dans IGridContext)
-        switch (active)
-        {
-            case GridManager gm:
-                gm.OnEnemyDefeated(_gridX, _gridY);
-                break;
-            case UndergroundGrid ug:
-                ug.OnEnemyDefeated(_gridX, _gridY);
-                break;
-            case ArenaGrid ag:
-                ag.OnEnemyDefeated(_gridX, _gridY);
-                break;
-            // IndoorTileMapGrid : actuellement pas de combat Indoor → rien
-            default:
-                Debug.Log($"<color=#FFAA00>[EnemyInstance]</color> " +
-                          $"Pas de OnEnemyDefeated pour grille {active.GetType().Name}");
-                break;
-        }
-    }
+    // NotifyEnemyDefeatedToActiveGrid() a été SUPPRIMÉE ici (chantier ②, phase 2b).
+    //
+    // Elle aiguillait sur le type concret de la grille active avec un switch, en
+    // portant le commentaire « OnEnemyDefeated n est pas dans IGridContext » — ce
+    // qui n est plus vrai. Et surtout : elle n était appelée de NULLE PART. C était
+    // du code mort qui doublonnait, en mieux, ce que faisait réellement Die().
+    // Son seul apport propre — vider la case — est déjà fait par chaque
+    // implémentation de OnEnemyDefeated. Die() appelle maintenant directement
+    // ActiveGrid.Current?.OnEnemyDefeated(...).
 
     // =========================================================================
     // Feedback visuel
@@ -628,7 +607,7 @@ public class EnemyInstance : MonoBehaviour,
                 tex, new Rect(0, 0, 4, 4), new Vector2(0.5f, 0.5f), 4f);
         }
 
-        float cellSize = GridManager.Instance?.CellStep ?? 1.05f;
+        float cellSize = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
 
         // ─── v13 FIX FINAL : utiliser WorldToGrid pour obtenir la case
         // reellement sous le sprite, en tenant compte de l offset grille ───
@@ -727,7 +706,7 @@ public class EnemyInstance : MonoBehaviour,
     /// Rangée de petits cœurs au-dessus de l ennemi (mêmes sprites que la HP bar du héros).
     private void SetupHeartBar(EnemyDatabase db)
     {
-        float cs = GridManager.Instance?.CellStep ?? 1.05f;
+        float cs = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
         float barY = cs * (db != null ? db.enemyHeartHeight : 0.52f);
         int hearts = Mathf.Max(1, _maxHalves / 2);
         float size = cs * (db != null ? db.enemyHeartSize : 0.16f);
@@ -753,7 +732,7 @@ public class EnemyInstance : MonoBehaviour,
     /// Barre verte legacy (fallback si les sprites cœur ne sont pas assignés).
     private void SetupFillBar()
     {
-        float cs = GridManager.Instance?.CellStep ?? 1.05f;
+        float cs = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
         float barY = cs * (EnemyDatabase.Instance != null ? EnemyDatabase.Instance.enemyHeartHeight : 0.52f);
         float barW = cs * 0.85f;
         float barH = cs * 0.08f;
@@ -808,7 +787,7 @@ public class EnemyInstance : MonoBehaviour,
         var s = _healthBarFillRenderer.transform.localScale;
         _healthBarFillRenderer.transform.localScale =
             new Vector3(_barFullWidth * ratio, s.y, s.z);
-        float cs = GridManager.Instance?.CellStep ?? 1.05f;
+        float cs = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
         float barY = cs * (EnemyDatabase.Instance != null ? EnemyDatabase.Instance.enemyHeartHeight : 0.52f);
         _healthBarFillRenderer.transform.localPosition = new Vector3(
             _barFullWidth * (ratio - 1f) * 0.5f, barY, -0.03f);

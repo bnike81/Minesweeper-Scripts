@@ -146,11 +146,36 @@ public class StaminaManager : MonoBehaviour
     }
 
     /// <summary>
+    /// ZONE SÛRE : aucune endurance n est dépensée à l intérieur d un bâtiment.
+    ///
+    /// Un intérieur est un lieu de repos — pas d ennemis, pas de cases cachées,
+    /// rien à craindre. Y faire payer les pas n a aucun sens de jeu, et obligeait
+    /// à sortir pour récupérer.
+    ///
+    /// Le garde est placé ICI, dans le gestionnaire, et pas sur les appelants :
+    /// ConsumeMove est appelé depuis deux endroits de HeroController et
+    /// ConsumeAttack depuis d autres, et tout nouvel appelant en bénéficie
+    /// automatiquement.
+    ///
+    /// NOTE — à trancher séparément : HeroController porte le commentaire
+    /// « Consommer 1 pt endurance par case (combat uniquement) », mais AUCUN garde
+    /// ne l applique. L endurance se dépense donc aussi en mode libre sur la
+    /// surface et en grotte. Je n y touche pas ici, parce que ce serait un
+    /// changement d équilibre et non une correction : à décider à part.
+    /// </summary>
+    private static bool IsSafeZone => ActiveGrid.Layer == GridLayer.Indoor;
+
+    /// <summary>
     /// Consomme l endurance pour un deplacement de N cases.
     /// Retourne le nombre de cases reellement parcourues (peut etre < cellCount).
     /// </summary>
     public int ConsumeMove(int cellCount)
     {
+        // Zone sûre : le déplacement est gratuit, et on ne compte même pas les pas
+        // du tour — sinon sortir d une cabane après l avoir traversée coûterait
+        // les pas « gratuits » du tour en cours.
+        if (IsSafeZone) return cellCount;
+
         int affordable = MaxAffordableSteps();
         int actual = Mathf.Min(cellCount, affordable);
 
@@ -167,6 +192,7 @@ public class StaminaManager : MonoBehaviour
     /// <summary>Consomme 1 pt pour une attaque. Retourne false si pas assez.</summary>
     public bool ConsumeAttack()
     {
+        if (IsSafeZone) return true;   // zone sûre : gratuit (voir IsSafeZone)
         if (_current < 1) return false;
         Spend(1);
         return true;

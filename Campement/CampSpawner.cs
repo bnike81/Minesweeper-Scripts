@@ -82,7 +82,7 @@ public class CampSpawner : MonoBehaviour
     {
         if (_hasSpawned || evt.Level != _spawnAtLevel) return;
 
-        _cellStep = GridManager.Instance?.CellStep ?? 1.05f;
+        _cellStep = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
 
         int levelH = evt.OldHeight;
         int midY = levelH + (evt.NewHeight - levelH) / 2;
@@ -114,7 +114,7 @@ public class CampSpawner : MonoBehaviour
         int y = _rng.Next(yMin, yMax);
         _origin = new Vector2Int(x, y);
 
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
         if (gm != null)
         {
             gm.ReserveCircle(_origin.x, _origin.y, _protectionRadius);
@@ -131,7 +131,7 @@ public class CampSpawner : MonoBehaviour
     {
         if (_hasSpawned || evt.Level != _spawnAtLevel) return;
 
-        _cellStep = GridManager.Instance?.CellStep ?? 1.05f;
+        _cellStep = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
         _hasSpawned = true;
 
         SpawnTente();
@@ -163,7 +163,7 @@ public class CampSpawner : MonoBehaviour
         int n = candidates.Count;
         while (n > 1) { n--; int k = _rng.Next(n + 1); (candidates[k], candidates[n]) = (candidates[n], candidates[k]); }
 
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
         foreach (var (feuPos, videPos) in candidates)
         {
             if (_occupied.Contains(feuPos)) continue;
@@ -180,7 +180,7 @@ public class CampSpawner : MonoBehaviour
     private void SpawnAccessoires()
     {
         if (_accessoirePrefab == null) return;
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
 
         var slots = new List<Vector2Int>
         {
@@ -216,7 +216,7 @@ public class CampSpawner : MonoBehaviour
     {
         if (prefab == null) { Debug.LogWarning("[CampSpawner] Prefab manquant : " + label); return null; }
 
-        float step = _cellStep > 0 ? _cellStep : 1.05f;
+        float step = _cellStep > 0 ? _cellStep : GridGeometry.CellStep;
         var go = Instantiate(prefab, new Vector3(gPos.x * step, gPos.y * step, 0f), Quaternion.identity, null);
         go.name = label;
         go.transform.localScale = Vector3.one * scale;
@@ -245,7 +245,7 @@ public class CampSpawner : MonoBehaviour
         foreach (var go in _spawned)
             if (go != null && go.name == "FeuDeCamp")
             {
-                float s = GridManager.Instance?.CellStep ?? 1.05f;
+                float s = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
                 return new Vector2Int(
                     Mathf.RoundToInt(go.transform.position.x / s),
                     Mathf.RoundToInt(go.transform.position.y / s));

@@ -37,7 +37,7 @@ public class HeroJump : MonoBehaviour
 
     private HeroController _hero;
     private SpriteRenderer _heroSR;
-    private float _cellStep = 1.05f;
+    private float _cellStep = GridGeometry.CellStep;
 
     // -------------------------------------------------------------------------
 
@@ -51,7 +51,7 @@ public class HeroJump : MonoBehaviour
     {
         _hero = HeroController.Instance;
         _heroSR = _hero?.GetComponent<SpriteRenderer>();
-        _cellStep = ActiveGrid.Current?.CellStep ?? 1.05f;
+        _cellStep = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
     }
 
     private void OnEnable() { EventBus.Subscribe<OnGridGenerated>(OnGrid); }
@@ -292,8 +292,12 @@ public class HeroJump : MonoBehaviour
         return right ? _jumpFrontRight : _jumpFrontLeft;
     }
 
+    // Bornes demandées à la grille ACTIVE, et non plus supposées 0-basées.
+    // IndoorTilemapGrid tire ses bornes du cellBounds de sa Tilemap, donc son
+    // origine peut être négative : Width/Height n y sont que la taille, pas le
+    // maximum. Pour la surface, la grotte et l arène, le résultat est identique.
     private bool InBounds(Vector2Int p, IGridContext gm)
-        => p.x >= 0 && p.y >= 0 && p.x < gm.Width && p.y < gm.Height;
+        => gm != null && gm.IsInBounds(p.x, p.y);
 
     private Vector3 GridToWorld(Vector2Int p)
     {

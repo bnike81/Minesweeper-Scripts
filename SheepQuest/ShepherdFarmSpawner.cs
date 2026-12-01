@@ -67,8 +67,8 @@ public class ShepherdFarmSpawner : MonoBehaviour
 
     public Vector2Int FarmOrigin => _farmOrigin;
     public Vector3 FarmWorldPos => new Vector3(
-        (_farmOrigin.x + 1) * (_cellStep > 0 ? _cellStep : 1.05f),
-        (_farmOrigin.y + 1) * (_cellStep > 0 ? _cellStep : 1.05f), 0f);
+        (_farmOrigin.x + 1) * (_cellStep > 0 ? _cellStep : GridGeometry.CellStep),
+        (_farmOrigin.y + 1) * (_cellStep > 0 ? _cellStep : GridGeometry.CellStep), 0f);
 
     // =========================================================================
     // LIFECYCLE
@@ -115,7 +115,7 @@ public class ShepherdFarmSpawner : MonoBehaviour
 
     private void OnGridDataReady(OnGridDataReady evt)
     {
-        _cellStep = GridManager.Instance?.CellStep ?? 1.05f;
+        _cellStep = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
         if (_spawnAtLevel > 1) return;
 
         Vector2Int? origin = FindFarmZone(evt.Width, evt.Height);
@@ -123,7 +123,16 @@ public class ShepherdFarmSpawner : MonoBehaviour
 
         int cx = _farmOrigin.x + _minFarmZoneSize / 2;
         int cy = _farmOrigin.y + _minFarmZoneSize / 2;
-        GridManager.Instance?.ReserveCircle(cx, cy, _farmProtectionRadius);
+
+        // Réservation sur la grille ACTIVE (chantier ②, phase 2b).
+        //
+        // C est le verrou que levait ce chantier : ce spawner parlait à
+        // GridManager.Instance en dur, 14 fois. La ferme ne pouvait donc exister
+        // qu en surface — en grotte, elle réservait des cases de la carte
+        // d aventure et se plaçait selon ses dimensions. ReserveCircle étant
+        // maintenant dans IGridContext et implémenté par UndergroundGrid, le
+        // secteur se génère sur la couche où l on joue.
+        ActiveGrid.Current?.ReserveCircle(cx, cy, _farmProtectionRadius);
     }
 
     private void OnGridGenerated(OnGridGenerated evt)
@@ -131,7 +140,7 @@ public class ShepherdFarmSpawner : MonoBehaviour
         ClearSpawned();
         _farmCells = new List<Vector2Int>();
         _allSheepPositions = new List<Vector2Int>();
-        _cellStep = GridManager.Instance?.CellStep ?? 1.05f;
+        _cellStep = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
 
         if (_spawnAtLevel > 1)
         {
@@ -139,14 +148,14 @@ public class ShepherdFarmSpawner : MonoBehaviour
             return;
         }
 
-        SpawnFarmAtOrigin(GridManager.Instance?.Width ?? evt.Width,
-                          GridManager.Instance?.Height ?? evt.Height);
+        SpawnFarmAtOrigin(ActiveGrid.Current?.Width ?? evt.Width,
+                          ActiveGrid.Current?.Height ?? evt.Height);
     }
 
     private void OnGridExtending(OnGridExtending evt)
     {
-        _cellStep = GridManager.Instance?.CellStep ?? _cellStep;
-        var gm = GridManager.Instance;
+        _cellStep = ActiveGrid.Current?.CellStep ?? _cellStep;
+        var gm = ActiveGrid.Current;
         if (gm == null) return;
 
         // ── Level ferme : réserver zone + placer moutons batch 1 AVANT ennemis ──
@@ -190,7 +199,7 @@ public class ShepherdFarmSpawner : MonoBehaviour
         // Les moutons sont déjà placés dans OnGridExtending
         if (_spawnAtLevel > 1 && evt.Level == _spawnAtLevel && !_farmSpawned)
         {
-            var gm = GridManager.Instance;
+            var gm = ActiveGrid.Current;
             if (gm == null) return;
 
             SpawnFarmAtOrigin(gm.Width, gm.Height);
@@ -241,7 +250,7 @@ public class ShepherdFarmSpawner : MonoBehaviour
         };
         ShuffleList(allSlots);
 
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
         var validSlots = new List<(Vector2Int pos, int order, bool hayOnly)>();
         foreach (var (off, ord, hayOnly) in allSlots)
         {
@@ -291,7 +300,7 @@ public class ShepherdFarmSpawner : MonoBehaviour
         };
         ShuffleList(candidates);
 
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
         foreach (var pos in candidates)
         {
             if (_farmCells.Contains(pos)) continue;
@@ -337,7 +346,7 @@ public class ShepherdFarmSpawner : MonoBehaviour
     /// Garantit que TOUS les moutons sont placés.
     /// </summary>
     private void PlaceSheepBeforeEnemies(int count, int indexOffset,
-                                          GridManager gm, int yLo, int yHi)
+                                          IGridContext gm, int yLo, int yHi)
     {
         if (_sheepPrefab == null || gm == null) return;
 
@@ -361,7 +370,7 @@ public class ShepherdFarmSpawner : MonoBehaviour
                   $"Y=[{yLo},{yHi}]");
     }
 
-    private int TryPlaceSheep(int count, int indexOffset, GridManager gm,
+    private int TryPlaceSheep(int count, int indexOffset, IGridContext gm,
                                int yLo, int yHi,
                                int minDistFarm, int maxDistFarm, int minDistBetween)
     {
@@ -420,7 +429,7 @@ public class ShepherdFarmSpawner : MonoBehaviour
     /// Pas de contrainte de distance à la ferme — juste dans [yLo, yHi].
     /// </summary>
     private void PlaceSheepFree(int count, int indexOffset,
-                                 GridManager gm, int yLo, int yHi)
+                                 IGridContext gm, int yLo, int yHi)
     {
         if (_sheepPrefab == null || gm == null) return;
 
@@ -500,11 +509,11 @@ public class ShepherdFarmSpawner : MonoBehaviour
             if (!IsValidCell(pos, gridWidth, gridHeight, false)) continue;
 
             // Vérifier que la case n'a pas d'ennemi
-            var cellCheck = GridManager.Instance?.GetCell(pos.x, pos.y);
+            var cellCheck = ActiveGrid.Current?.GetCell(pos.x, pos.y);
             if (cellCheck != null && cellCheck.IsDangerous) continue;
 
             bool nearEnemy = false;
-            var gm = GridManager.Instance;
+            var gm = ActiveGrid.Current;
             if (gm != null)
             {
                 for (int ex = -_sheepEnemySafeRadius; ex <= _sheepEnemySafeRadius && !nearEnemy; ex++)
@@ -529,7 +538,7 @@ public class ShepherdFarmSpawner : MonoBehaviour
             var wo = go.GetComponent<WorldObject>() ?? go.AddComponent<WorldObject>();
             wo.Initialize(pos.x, pos.y);
 
-            GridManager.Instance?.ReserveCircle(pos.x, pos.y, _sheepProtectionRadius);
+            ActiveGrid.Current?.ReserveCircle(pos.x, pos.y, _sheepProtectionRadius);
 
             _spawnedObjects.Add(go);
             _allSheepPositions.Add(pos);
@@ -625,7 +634,7 @@ public class ShepherdFarmSpawner : MonoBehaviour
     private bool IsValidCell(Vector2Int pos, int w, int h, bool checkDanger = false)
     {
         if (!MinesweeperLogic.IsInBounds(pos.x, pos.y, w, h)) return false;
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
         if (gm == null) return true;
         var cell = gm.GetCell(pos.x, pos.y);
         if (cell == null) return false;
@@ -636,7 +645,7 @@ public class ShepherdFarmSpawner : MonoBehaviour
 
     private Vector3 GridToWorld(Vector2Int pos)
     {
-        float step = _cellStep > 0 ? _cellStep : 1.05f;
+        float step = _cellStep > 0 ? _cellStep : GridGeometry.CellStep;
         return new Vector3(pos.x * step, pos.y * step, 0f);
     }
 

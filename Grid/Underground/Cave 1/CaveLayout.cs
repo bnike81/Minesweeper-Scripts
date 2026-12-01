@@ -61,6 +61,14 @@ public class CaveLayout
                       int exitPortalX, int exitPortalY,
                       bool isTwoWay = false)
     {
+        // GridManager est VOULU ici, et reste (chantier ②, phase 2c).
+        //
+        // La grotte se dimensionne volontairement sur la grille de SURFACE : c est
+        // ce qui garantit que ses portails tombent à la même position monde que la
+        // face de falaise au-dessus, donc qu on passe de l une à l autre sans
+        // scroll ni recalage. Cet alignement est documenté dans l en-tête
+        // d UndergroundGrid. Ce n est pas un couplage à retirer mais une relation
+        // entre deux couches — comme HighGrid qui lit le masque de plateau.
         Width = GridManager.Instance?.Width ?? config.width;
 
         // ── RNG initialisé tôt car le roll détermine la taille du tableau ────

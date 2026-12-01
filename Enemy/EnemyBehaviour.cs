@@ -297,7 +297,7 @@ public class EnemyBehaviour : MonoBehaviour
                              Mathf.Abs(hero.GridPosition.y - _ei.GridY));
         if (dist > AttackRange) return;
 
-        float cs = GridManager.Instance?.CellStep ?? 1.05f;
+        float cs = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
         Vector3 from = transform.position; from.y += cs * 0.3f; from.z = 0f;
         Vector3 to = hero.transform.position; to.y += cs * 0.1f; to.z = 0f;
 
@@ -430,7 +430,7 @@ public class EnemyBehaviour : MonoBehaviour
         // Detruire l ancien si encore visible
         if (_indicatorGO != null) Destroy(_indicatorGO);
 
-        float cs = GridManager.Instance?.CellStep ?? 1.05f;
+        float cs = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
 
         _indicatorGO = new GameObject("PerceptionIndicator");
         _indicatorGO.transform.SetParent(transform, false);

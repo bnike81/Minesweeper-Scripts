@@ -77,6 +77,28 @@ public class SceneLoader : MonoBehaviour
             {
                 if (c == null || !c.gameObject.activeSelf) continue;
                 if (c.gameObject.scene == mainScene) continue; // déjà géré
+
+                // ─── Ne JAMAIS toucher aux objets du SOUS-SOL ──────────────────
+                //
+                // Ce rattrapage vise les objets de SURFACE nés hors de la scène
+                // MainGrid. Or « hors de MainGrid » est tout aussi vrai de chaque
+                // objet de grotte : ils se faisaient donc désactiver en ENTRANT
+                // dans la grotte et réactiver en SORTANT — l inverse exact de ce
+                // qu il faut. C est ce qui faisait réapparaître les ennemis de
+                // grotte en surface, indicateurs de perception compris, puis les
+                // faisait manquer dans la grotte au retour.
+                if (CaveManager.BelongsToUnderground(c.gameObject)) continue;
+
+                // ─── Ne pas écraser ce qu un PARENT masque déjà ────────────────
+                //
+                // Le test du dessus porte sur activeSelf, qui reste true quand
+                // c est un PARENT qui est désactivé. On mettait donc activeSelf à
+                // false sur un objet déjà masqué par sa racine — et il ne pouvait
+                // alors plus jamais revenir quand cette racine se réactivait.
+                // C est ce qui faisait disparaître définitivement les objets au
+                // sol de la grotte, pourtant correctement parentés sous elle.
+                if (!c.gameObject.activeInHierarchy) continue;
+
                 c.gameObject.SetActive(false);
                 _hiddenDynamicGOs.Add(c.gameObject);
             }

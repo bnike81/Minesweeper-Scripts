@@ -243,6 +243,55 @@ public class ArenaGrid : MonoBehaviour, IGridContext
         RecomputeNumbers(); // sans effet en arène plate
     }
 
+    // =========================================================================
+    // IGridContext — drapeaux, réservation, déplacement (chantier ②, phase 2b)
+    // =========================================================================
+
+    /// <summary>
+    /// Pose / retire un drapeau sur une case d arène.
+    ///
+    /// RevealCell teste déjà cell.IsFlagged (il renvoie RevealResult.Flagged),
+    /// mais rien ne pouvait POSER un drapeau en arène : CellViewBase sortait de
+    /// OnPointerClick sur SuppressDirectClick avant même d atteindre la branche du
+    /// clic droit. Ce test était donc du code mort. Depuis la phase 2b, le garde
+    /// ne bloque plus que le clic gauche, et le clic droit arrive ici.
+    ///
+    /// Le rafraîchissement passe par GridChanged, le canal déjà écouté par
+    /// StageVisuals et StageRuntime. Il redessine toute la grille et non la seule
+    /// case — c est ce que fait déjà l arène pour tous ses changements, et sa
+    /// taille le permet sans qu on le sente.
+    /// </summary>
+    public void ToggleFlag(int x, int y)
+    {
+        var cell = GetCell(x, y);
+        if (cell == null || cell.IsRevealed) return;
+
+        cell.ToggleFlag();
+        GridChanged?.Invoke();
+        EventBus.Publish(new OnCellFlagged { X = x, Y = y, IsFlagged = cell.IsFlagged });
+    }
+
+    /// <summary>
+    /// Sans objet en arène, volontairement.
+    ///
+    /// La réservation sert à exclure des cases d un placement ALÉATOIRE de
+    /// dangers. L arène ne tire rien au sort : ses ennemis viennent du StageConfig,
+    /// posés case par case par ArenaEnemyPlacer. Il n y a donc rien à exclure.
+    /// Si un jour l arène génère des vagues aléatoires, c est ici qu il faudra
+    /// reprendre le modèle de GridManager / UndergroundGrid.
+    /// </summary>
+    public void ReserveCircle(int centerX, int centerY, float radius) { }
+
+    /// <summary>
+    /// Sans objet en arène, volontairement.
+    ///
+    /// Le seul appelant est EnemyRoamingSystem, qui exclut déjà explicitement
+    /// l arène de ses rondes (test ActiveGrid.Layer == GridLayer.Arena). En arène,
+    /// les ennemis se déplacent par EnemyBehaviour.MoveTowardHero, qui passe par
+    /// SetGridPosition puis par la resynchronisation de contenu de cette grille.
+    /// </summary>
+    public void MoveEnemyOnGrid(int fromX, int fromY, int toX, int toY) { }
+
     /// <summary>
     /// Réaligne le contenu des cases sur la position réelle des ennemis vivants.
     ///

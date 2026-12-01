@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.EventSystems;
 
 /// <summary>
@@ -39,7 +39,7 @@ public class MerchantNPC : MonoBehaviour, IPointerClickHandler, IPointerEnterHan
     {
         var hero = HeroController.Instance;
         if (hero == null) return true; // Pas de heros = mode libre
-        float cs = GridManager.Instance?.CellStep ?? 1.05f;
+        float cs = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
         int hx = Mathf.RoundToInt(hero.transform.position.x / cs);
         int hy = Mathf.RoundToInt(hero.transform.position.y / cs);
         int nx = Mathf.RoundToInt(transform.position.x / cs);

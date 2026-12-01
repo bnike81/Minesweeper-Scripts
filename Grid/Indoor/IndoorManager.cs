@@ -145,7 +145,52 @@ public class IndoorManager : MonoBehaviour
         EventBus.Subscribe<OnZoneTransitionComplete>(OnIndoorSceneReady);
 
         IsIndoor = true;
+        _leftDoorCellOnce = false;   // voir Update() : sortie en marchant sur la porte
         Debug.Log($"[IndoorManager] ► Entrée {_active.label}...");
+    }
+
+    // =========================================================================
+    // SORTIE EN MARCHANT SUR LA CASE DE LA PORTE
+    //
+    // C est la case qui a servi à entrer, donc celle par laquelle on s attend à
+    // ressortir. Avant, il n y avait que deux chemins, et aucun ne fonctionnait de
+    // façon fiable :
+    //
+    //   - IndoorExitTrigger : un GameObject « DoorExit » à poser à la main dans la
+    //     scène, avec un BoxCollider2D aligné sur la tuile de porte. Il ne réagit
+    //     qu à OnTriggerEnter2D : s il manque, s il est mal aligné, ou si le héros
+    //     se trouve déjà dedans, il ne se passe jamais rien.
+    //   - le survol de la porte dans IndoorTilemapGrid, qui lisait la souris avec
+    //     l ANCIEN Input.mousePosition alors que le reste du projet est passé au
+    //     nouvel Input System — d où le tooltip qui n apparaissait pas.
+    //
+    // Cette boucle ne dépend ni d un collider à placer, ni de la souris : elle
+    // compare la position grille du héros à la porte effective. Le héros arrive
+    // une case À L INTÉRIEUR de la porte (_spawnOffset = 1 sur IndoorTilemapGrid),
+    // donc pas d ambiguïté — mais on exige quand même qu il ait quitté la case de
+    // la porte au moins une fois, au cas où cet offset serait mis à 0.
+    // =========================================================================
+
+    private bool _leftDoorCellOnce;
+
+    private void Update()
+    {
+        if (!IsIndoor || _tilemapGrid == null || !_tilemapGrid.IsReady) return;
+
+        var hero = HeroController.Instance;
+        if (hero == null || hero.IsMoving) return;
+
+        if (!_tilemapGrid.IsEffectiveDoor(hero.GridPosition))
+        {
+            _leftDoorCellOnce = true;
+            return;
+        }
+
+        if (!_leftDoorCellOnce) return;
+
+        Debug.Log($"[IndoorManager] Héros sur la porte " +
+                  $"({hero.GridPosition.x},{hero.GridPosition.y}) → sortie.");
+        ExitBuilding(hero.GridPosition.x, hero.GridPosition.y);
     }
 
     private void OnIndoorSceneReady(OnZoneTransitionComplete e)
@@ -218,10 +263,16 @@ public class IndoorManager : MonoBehaviour
         EventBus.Unsubscribe<OnZoneTransitionComplete>(OnReturnToSurface);
         if (e.Zone != SceneLoader.ZoneScene.MainGrid) return;
 
-        // Retéléporter le héros en surface
-        float cs = GridManager.Instance?.CellStep ?? 1.05f;
-        var returnWorld = new Vector3(
-            _active.surfaceX * cs, _active.surfaceY * cs, 0f);
+        // Retéléporter le héros en surface.
+        //
+        // On lit bien GridManager ici, et c est VOULU : la destination est une case
+        // de SURFACE (la porte du bâtiment d où l on sort), pas une case de la grille
+        // active. On demande donc la conversion à la grille de surface elle-même au
+        // lieu de refaire le calcul à la main avec un pas codé en dur — même
+        // correction que CaveManager en phase 2a. Chantier ②, phase 2c.
+        var returnWorld = GridManager.Instance != null
+            ? GridManager.Instance.GridToWorld(_active.surfaceX, _active.surfaceY)
+            : GridGeometry.CellToWorld(_active.surfaceX, _active.surfaceY);
         HeroController.Instance?.TeleportToCave(
             _active.surfaceX, _active.surfaceY, returnWorld);
 

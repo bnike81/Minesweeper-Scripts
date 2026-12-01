@@ -134,6 +134,32 @@ public class IndoorTilemapGrid : MonoBehaviour, IGridContext
     }
 
     // =========================================================================
+    // IGridContext — membres sans objet en intérieur (chantier ②, phase 2b)
+    //
+    // Un intérieur n est pas une grille de démineur : tout y est visible d entrée,
+    // il n y a ni case cachée, ni danger, ni combat. Ce fichier ne contient aucune
+    // ligne touchant à CellContent ou aux ennemis, et EnemyInstance le notait déjà
+    // (« IndoorTileMapGrid : actuellement pas de combat Indoor → rien »).
+    //
+    // Ces quatre membres existent donc pour satisfaire l interface, et ne font
+    // volontairement rien. Le jour où un intérieur accueillera un combat — une
+    // cave de maison, un donjon de bâtiment — c est ici qu il faudra reprendre le
+    // modèle de GridManager.
+    // =========================================================================
+
+    /// <summary>Sans objet : aucune case cachée à marquer en intérieur.</summary>
+    public void ToggleFlag(int x, int y) { }
+
+    /// <summary>Sans objet : aucun danger placé aléatoirement en intérieur.</summary>
+    public void ReserveCircle(int centerX, int centerY, float radius) { }
+
+    /// <summary>Sans objet : pas de combat en intérieur.</summary>
+    public void OnEnemyDefeated(int x, int y) { }
+
+    /// <summary>Sans objet : pas d ennemi en ronde en intérieur.</summary>
+    public void MoveEnemyOnGrid(int fromX, int fromY, int toX, int toY) { }
+
+    // =========================================================================
     // ALIGNEMENT sur la porte outdoor
     // =========================================================================
 
@@ -286,8 +312,18 @@ public class IndoorTilemapGrid : MonoBehaviour, IGridContext
         var cam = Camera.main;
         if (cam == null) return;
 
-        // Position monde de la souris
-        Vector3 mouseScreen = Input.mousePosition;
+        // Position monde de la souris — via le NOUVEL Input System.
+        //
+        // C était Input.mousePosition, l ancienne API. Le reste du projet est passé
+        // au nouvel Input System (TooltipUI, GameModeConfig, HeroController), et
+        // selon la configuration d « Active Input Handling » l ancienne API peut
+        // renvoyer (0,0) en silence. La position souris tombait alors dans le coin
+        // bas-gauche de l écran, donc jamais sur la porte : le tooltip « Sortir de
+        // la cabane » n apparaissait jamais, et le clic de sortie non plus.
+        var mouse = UnityEngine.InputSystem.Mouse.current;
+        Vector3 mouseScreen = mouse != null
+            ? (Vector3)mouse.position.ReadValue()
+            : Input.mousePosition;
         float camDist = Mathf.Abs(cam.transform.position.z);
         Vector3 mouseWorld = cam.ScreenToWorldPoint(
             new Vector3(mouseScreen.x, mouseScreen.y, camDist));
@@ -301,6 +337,38 @@ public class IndoorTilemapGrid : MonoBehaviour, IGridContext
             {
                 TooltipUI.Show("Sortir de la cabane");
                 _tooltipShown = true;
+            }
+
+            // ─── SORTIE AU CLIC SUR LA PORTE ──────────────────────────────────
+            //
+            // Cette boucle savait déjà reconnaître la porte — elle affiche
+            // « Sortir de la cabane » — mais rien n agissait sur le clic. La seule
+            // sortie câblée était IndoorExitTrigger : un GameObject « DoorExit »
+            // à poser à la main dans la scène, avec un BoxCollider2D aligné sur la
+            // tuile de porte, et qui ne déclenche que sur OnTriggerEnter2D. S il
+            // manque, s il est mal aligné, ou si le héros se trouve DÉJÀ dans le
+            // collider parce qu il vient d y être téléporté en entrant, il ne se
+            // passe jamais rien : on reste enfermé.
+            //
+            // Le clic sur la porte est le pendant naturel de la grotte, où l on
+            // clique la case du portail pour remonter (UndergroundCellView). Comme
+            // l intérieur est une tilemap et n a pas de vues de case, c est ici
+            // qu il faut le gérer.
+            //
+            // On ignore le clic pendant un déplacement, pour ne pas déclencher la
+            // transition au milieu d une marche en cours.
+            if (mouse != null && mouse.leftButton.wasPressedThisFrame)
+            {
+                var hero = HeroController.Instance;
+                if (hero == null || !hero.IsMoving)
+                {
+                    TooltipUI.Hide();
+                    _tooltipShown = false;
+                    var door = EffectiveDoor;
+                    Debug.Log($"[IndoorTilemapGrid] Clic porte ({door.x},{door.y}) → sortie.");
+                    IndoorManager.Instance?.ExitBuilding(door.x, door.y);
+                    return;
+                }
             }
         }
         else if (_tooltipShown)

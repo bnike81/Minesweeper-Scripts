@@ -1,11 +1,22 @@
 ﻿using UnityEngine;
 
 /// <summary>
-/// IGridContext — Interface commune à Grid 0 (surface) et Grid -1 (sous-sol).
+/// IGridContext — Interface commune à toutes les grilles jouables.
 ///
-/// HeroController, HeroPathFinder et tous les systèmes de navigation
-/// l'utilisent pour fonctionner indépendamment de la couche active.
-/// Permet de basculer sans friction entre surface et souterrain.
+/// Implémentée par : GridManager (surface, Grid 0), UndergroundGrid (grottes,
+/// Grid -1), IndoorTilemapGrid (intérieurs) et ArenaGrid (arène).
+///
+/// HeroController, HeroPathFinder et tous les systèmes de navigation, de secteurs
+/// et de combat l'utilisent pour fonctionner indépendamment de la couche active,
+/// via ActiveGrid.Current. Un système qui parle à GridManager.Instance en dur ne
+/// fonctionne que sur la surface — c'est l'objet du chantier ②.
+///
+/// DETTE IDENTIFIÉE : HighGrid (le plateau, Grid +1) n'implémente PAS cette
+/// interface — c'est un MonoBehaviour autonome, et ActiveGrid ne peut donc jamais
+/// la retourner (GridLayer.Highland reste marqué [futur]). Le jour où le héros
+/// marchera sur le plateau, il faudra lui implémenter les 11 membres de base
+/// (dimensions, GetCell, IsInBounds, IsBlocked, RevealCell, GridToWorld,
+/// WorldToGrid) et l'ajouter à la priorité d'ActiveGrid.Current.
 /// </summary>
 public interface IGridContext
 {
@@ -29,6 +40,45 @@ public interface IGridContext
 
     // ── Révélation ────────────────────────────────────────────────────────────
     RevealResult RevealCell(int x, int y);
+
+    /// <summary>
+    /// Pose ou retire un drapeau sur la case. Sans effet si elle est déjà révélée.
+    /// Chaque grille déclenche ensuite le rafraîchissement de sa vue à sa façon
+    /// (événement par case en surface, GridChanged en arène…).
+    /// </summary>
+    void ToggleFlag(int x, int y);
+
+    // ── Réservation de zones ──────────────────────────────────────────────────
+    /// <summary>
+    /// Réserve un disque de cases autour d un centre : elles seront exclues du
+    /// placement ALÉATOIRE des dangers. Le biome n est pas modifié — le secteur
+    /// reste visuellement indistinct, donc caché.
+    ///
+    /// C est ce dont les secteurs ont besoin pour exister ailleurs qu en surface
+    /// (ferme du berger, campement, marchand). Une grille qui ne place pas ses
+    /// dangers au hasard — l arène les prend de son StageConfig — l implémente
+    /// en « ne rien faire », et le documente.
+    /// </summary>
+    void ReserveCircle(int centerX, int centerY, float radius);
+
+    // ── Contenu : ennemis ─────────────────────────────────────────────────────
+    /// <summary>
+    /// Appelé quand l ennemi de cette case est vaincu : vide la case, recalcule
+    /// les adjacences et rafraîchit les vues concernées.
+    ///
+    /// Avant d être ici, EnemyInstance devait aiguiller sur le type concret de la
+    /// grille active (un switch sur GridManager / UndergroundGrid / ArenaGrid), et
+    /// toute nouvelle couche de jeu obligeait à y ajouter un cas.
+    /// </summary>
+    void OnEnemyDefeated(int x, int y);
+
+    /// <summary>
+    /// Déplace le contenu ennemi d une case vers une autre : échange le contenu,
+    /// recalcule les adjacences, rafraîchit les vues autour des deux positions.
+    /// Ne déplace PAS l EnemyInstance (l objet visuel) — c est le rôle de
+    /// l appelant, EnemyRoamingSystem, après cet appel.
+    /// </summary>
+    void MoveEnemyOnGrid(int fromX, int fromY, int toX, int toY);
 
     // ── Coordonnées monde ─────────────────────────────────────────────────────
     /// <summary>Coordonnée monde du centre de la case (gx, gy).</summary>

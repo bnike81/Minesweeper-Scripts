@@ -52,7 +52,7 @@ public class TrapInstance : MonoBehaviour, IHeroTrap
 
     private SpriteRenderer _sr;
     private Vector2Int _gridPos;
-    private float _cellStep = 1.05f;
+    private float _cellStep = GridGeometry.CellStep;
 
     // -------------------------------------------------------------------------
 
@@ -68,7 +68,7 @@ public class TrapInstance : MonoBehaviour, IHeroTrap
 
     private void Start()
     {
-        _cellStep = GridManager.Instance?.CellStep ?? 1.05f;
+        _cellStep = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
         int x = Mathf.RoundToInt(transform.position.x / _cellStep);
         int y = Mathf.RoundToInt(transform.position.y / _cellStep);
         _gridPos = new Vector2Int(x, y);

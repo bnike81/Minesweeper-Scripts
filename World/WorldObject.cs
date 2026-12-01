@@ -15,14 +15,25 @@ public class WorldObject : MonoBehaviour
     private bool _initialized = false;
     private bool _revealed = false;
 
+    // Calque sur lequel cet objet s est enregistré. On le MÉMORISE au lieu de
+    // relire ActiveGrid.Layer au moment de se désenregistrer : un décor détruit
+    // alors que le héros est descendu en grotte effacerait sinon une entrée de la
+    // couche grotte, et laisserait la sienne en surface à jamais occupée.
+    // Chantier ②, sous-étape 2d.
+    private GridLayer _layer;
+    private bool _registered = false;
+
     // -------------------------------------------------------------------------
 
     public void Initialize(int gridX, int gridY)
     {
         _gridX = gridX;
         _gridY = gridY;
-        // S'enregistrer dans LootSystem pour �viter FindObjectsOfType
-        LootSystem.RegisterOccupied(_gridX, _gridY);
+        // S'enregistrer dans le registre d occupation (évite FindObjectsOfType).
+        // Celui-ci est indexé par calque — voir World/CellOccupancy.cs.
+        _layer = ActiveGrid.Layer;
+        CellOccupancy.RegisterBlocking(_layer, _gridX, _gridY);
+        _registered = true;
         _initialized = true;
 
         _renderers = GetComponentsInChildren<SpriteRenderer>(true);
@@ -37,7 +48,7 @@ public class WorldObject : MonoBehaviour
         EventBus.Subscribe<OnCellsRevealed>(OnCellsRevealed);
 
         // Verifie si la case est deja revelee (relance de partie)
-        var cell = GridManager.Instance?.GetCell(_gridX, _gridY);
+        var cell = ActiveGrid.Current?.GetCell(_gridX, _gridY);
         if (cell != null && cell.IsRevealed)
         {
             _revealed = true;
@@ -47,7 +58,7 @@ public class WorldObject : MonoBehaviour
 
     private void OnDestroy()
     {
-        LootSystem.UnregisterOccupied(_gridX, _gridY);
+        if (_registered) CellOccupancy.UnregisterBlocking(_layer, _gridX, _gridY);
         if (_initialized && !_alwaysVisible)
             EventBus.Unsubscribe<OnCellsRevealed>(OnCellsRevealed);
     }

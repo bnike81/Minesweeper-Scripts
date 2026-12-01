@@ -26,6 +26,12 @@ public class GroundItem : MonoBehaviour
     private int _gridX, _gridY;
     private bool _fixed;
 
+    // Calque sur lequel cet objet s est enregistré, mémorisé pour que le
+    // désenregistrement au ramassage vise la bonne couche même si le héros a
+    // changé d étage entre-temps. Chantier ②, sous-étape 2d.
+    private GridLayer _layer;
+    private bool _registered = false;
+
     public void Initialize(ItemData data, int quantity, bool isFixed = false)
     {
         _fixed = isFixed;
@@ -43,24 +49,21 @@ public class GroundItem : MonoBehaviour
         if (col != null) col.isTrigger = true;
         // ─── fin v13 FIX ───
 
-        // ... le reste de Initialize() est INCHANGE ...
+        // Coordonnées de grille + enregistrement dans le registre d occupation.
+        //
+        // Il y avait ici un repli « sinon, lire GridManager et diviser à la main »
+        // que la phase 2c a rendu inatteignable en remplaçant mécaniquement
+        // GridManager.Instance par ActiveGrid.Current : les deux branches
+        // testaient alors la même référence. Branche morte supprimée en 2d.
         var grid = ActiveGrid.Current;
         if (grid != null)
         {
             var gp = grid.WorldToGrid(transform.position);
             _gridX = gp.x;
             _gridY = gp.y;
-            LootSystem.RegisterGroundItem(_gridX, _gridY);
-        }
-        else
-        {
-            var gm = GridManager.Instance;
-            if (gm != null)
-            {
-                _gridX = Mathf.RoundToInt(transform.position.x / gm.CellStep);
-                _gridY = Mathf.RoundToInt(transform.position.y / gm.CellStep);
-                LootSystem.RegisterGroundItem(_gridX, _gridY);
-            }
+            _layer = ActiveGrid.Layer;
+            CellOccupancy.RegisterGroundItem(_layer, _gridX, _gridY);
+            _registered = true;
         }
 
         if (!_fixed) StartCoroutine(BobRoutine()); // item fixe = pas de flottement
@@ -109,8 +112,9 @@ public class GroundItem : MonoBehaviour
     {
         if (_collected) return;
         _collected = true;
-        // Se d�senregistrer du registre LootSystem
-        LootSystem.UnregisterGroundItem(_gridX, _gridY);
+        // Se désenregistrer du registre d occupation, sur le calque où l objet
+        // s était enregistré (voir World/CellOccupancy.cs).
+        if (_registered) CellOccupancy.UnregisterGroundItem(_layer, _gridX, _gridY);
         HideImmediate();
 
         // Desactive immediatement le collider ET le composant IPointerClick

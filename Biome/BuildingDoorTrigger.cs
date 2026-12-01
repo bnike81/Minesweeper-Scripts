@@ -21,7 +21,10 @@ public class BuildingDoorTrigger : MonoBehaviour
         _buildingName = buildingName;
 
         var col = GetComponent<BoxCollider2D>();
-        float cs = GridManager.Instance?.CellSize ?? 1f;
+        // GridManager est voulu ici : les bâtiments sont posés sur la grille de
+        // SURFACE. Seul le repli change (chantier ②, phase 2c) : il vient désormais
+        // de GridGeometry, la source de vérité, au lieu d un 1f codé en dur.
+        float cs = GridManager.Instance?.CellSize ?? GridGeometry.CellSize;
         // Diviser par localScale pour obtenir la bonne taille en espace local.
         // La cabane a _cabinScale=1.5f → sans correction le collider serait 1.5× trop grand.
         float scl = Mathf.Max(0.1f, transform.localScale.x);

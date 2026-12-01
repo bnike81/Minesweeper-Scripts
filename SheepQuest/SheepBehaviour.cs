@@ -59,7 +59,7 @@ public class SheepBehaviour : MonoBehaviour
     private bool _questDone = false;
     private bool _isReturningToFarm = false;
     private bool _isStuck = false;
-    private float _cellStep = 1.05f;
+    private float _cellStep = GridGeometry.CellStep;
 
     private static int _totalArrived = 0;
 
@@ -96,7 +96,7 @@ public class SheepBehaviour : MonoBehaviour
         _sr = GetComponent<SpriteRenderer>()
            ?? GetComponentInChildren<SpriteRenderer>();
 
-        _cellStep = GridManager.Instance?.CellStep ?? 1.05f;
+        _cellStep = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
 
         int sx = Mathf.RoundToInt(transform.position.x / _cellStep);
         int sy = Mathf.RoundToInt(transform.position.y / _cellStep);
@@ -197,7 +197,7 @@ public class SheepBehaviour : MonoBehaviour
 
     private IEnumerator WanderMove()
     {
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
         if (gm == null) yield break;
 
         var dest = ChooseWanderTarget(gm);
@@ -206,7 +206,7 @@ public class SheepBehaviour : MonoBehaviour
         yield return StartCoroutine(MoveToCell(dest.Value));
     }
 
-    private Vector2Int? ChooseWanderTarget(GridManager gm)
+    private Vector2Int? ChooseWanderTarget(IGridContext gm)
     {
         _wanderCandidates.Clear();
         var candidates = _wanderCandidates;
@@ -292,13 +292,40 @@ public class SheepBehaviour : MonoBehaviour
     // Retour ferme - A* sur cases revelees
     // =========================================================================
 
+    // Emplacements de ferme réservés par les moutons, pour qu ils ne se posent pas
+    // deux fois sur la même case. L ensemble est STATIQUE : il survit donc à tout,
+    // y compris à la destruction du mouton qui tenait la réservation.
+    //
+    // Sous-étape 2d : il n y avait AUCUN OnDestroy sur ce composant. Un mouton
+    // mangé par un loup, ou détruit à la fin de la quête ou au redémarrage d une
+    // partie, laissait donc son emplacement réservé définitivement — et au bout de
+    // quelques moutons perdus, les suivants ne trouvaient plus de place et
+    // partaient en OnSheepStuck. On mémorise maintenant l emplacement tenu et on
+    // le rend dans OnDestroy.
     private static readonly HashSet<Vector2Int> _takenFarmSpots = new HashSet<Vector2Int>();
+
+    private Vector2Int? _heldFarmSpot = null;
+
+    private void OnDestroy()
+    {
+        if (_heldFarmSpot.HasValue)
+        {
+            _takenFarmSpots.Remove(_heldFarmSpot.Value);
+            _heldFarmSpot = null;
+        }
+    }
+
+    /// <summary>
+    /// Libère toutes les réservations d emplacements de ferme. À appeler si l on
+    /// réinitialise la ferme sans passer par la destruction des moutons.
+    /// </summary>
+    public static void ClearFarmSpots() => _takenFarmSpots.Clear();
 
     private IEnumerator MoveToFarm()
     {
         _isReturningToFarm = true;
 
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
         if (gm == null) yield break;
 
         var farm = ShepherdFarmSpawner.Instance;
@@ -314,11 +341,13 @@ public class SheepBehaviour : MonoBehaviour
         if (!dest.HasValue) { OnSheepStuck(); yield break; }
 
         _takenFarmSpots.Add(dest.Value);
+        _heldFarmSpot = dest.Value;   // rendu dans OnDestroy (sous-étape 2d)
 
         var path = FindPath(_currentPos, dest.Value, gm);
         if (path == null || path.Count == 0)
         {
             _takenFarmSpots.Remove(dest.Value);
+            _heldFarmSpot = null;
             OnSheepStuck();
             yield break;
         }
@@ -333,7 +362,7 @@ public class SheepBehaviour : MonoBehaviour
         StartCoroutine(LifeCycleFarm());
     }
 
-    private Vector2Int? FindFarmSpot(Vector2Int center, GridManager gm)
+    private Vector2Int? FindFarmSpot(Vector2Int center, IGridContext gm)
     {
         _radius2.Clear(); _radius3.Clear();
         var radius2 = _radius2;
@@ -387,7 +416,7 @@ public class SheepBehaviour : MonoBehaviour
     private static readonly List<Vector2Int> _astarNeighbourBuf = new List<Vector2Int>(4);
 
     // A* simple sur cases revelees
-    private List<Vector2Int> FindPath(Vector2Int start, Vector2Int goal, GridManager gm)
+    private List<Vector2Int> FindPath(Vector2Int start, Vector2Int goal, IGridContext gm)
     {
         // Réutiliser les buffers — Clear() au lieu de new
         _astarOpen.Clear();
@@ -440,7 +469,7 @@ public class SheepBehaviour : MonoBehaviour
         return null;
     }
 
-    private IEnumerable<Vector2Int> GetNeighbours(Vector2Int pos, GridManager gm)
+    private IEnumerable<Vector2Int> GetNeighbours(Vector2Int pos, IGridContext gm)
     {
         var dirs = new[]
         {
@@ -481,7 +510,7 @@ public class SheepBehaviour : MonoBehaviour
                 eatCount = 0;
                 eatTarget = Random.Range(2, _eatsBeforeMove + 1);
                 yield return WaitCache.Get(0.4f);
-                var gm = GridManager.Instance;
+                var gm = ActiveGrid.Current;
                 if (gm != null)
                 {
                     var dest = ChooseWanderTarget(gm);
@@ -561,7 +590,7 @@ public class SheepBehaviour : MonoBehaviour
     {
         if (!_isStuck) return false;
 
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
         var farm = ShepherdFarmSpawner.Instance;
         if (gm == null || farm == null) return false;
 
@@ -609,8 +638,12 @@ public class SheepBehaviour : MonoBehaviour
         if (sp != null) _sr.sprite = sp;
     }
 
-    private bool InBounds(Vector2Int p, GridManager gm)
-        => p.x >= 0 && p.y >= 0 && p.x < gm.Width && p.y < gm.Height;
+    // Bornes demandées à la grille ACTIVE, et non plus supposées 0-basées.
+    // IndoorTilemapGrid tire ses bornes du cellBounds de sa Tilemap, donc son
+    // origine peut être négative : Width/Height n y sont que la taille, pas le
+    // maximum. Pour la surface, la grotte et l arène, le résultat est identique.
+    private bool InBounds(Vector2Int p, IGridContext gm)
+        => gm != null && gm.IsInBounds(p.x, p.y);
 
     private bool IsCellOccupied(Vector2Int pos)
     {

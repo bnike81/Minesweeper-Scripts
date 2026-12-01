@@ -166,12 +166,24 @@ public class CellViewBase : MonoBehaviour, IPointerClickHandler, ICellView
     public void OnPointerClick(PointerEventData eventData)
     {
         if (_cell == null) return;
-        if (SuppressDirectClick) return; // arène : c est HeroController qui gère le clic
-        var gm = GridManager.Instance;
+
+        // Grille ACTIVE, et non plus GridManager en dur (chantier ②, phase 2b).
+        // Ces vues de biome (forêt / plage / montagne) sont réutilisées par l arène,
+        // qui instancie les mêmes prefabs de case : il faut donc révéler et marquer
+        // sur la grille où l on joue, et pas sur celle de l aventure.
+        var gm = ActiveGrid.Current;
         if (gm == null) return;
 
         if (eventData.button == PointerEventData.InputButton.Left)
         {
+            // En arène, c est HeroController qui gère le clic GAUCHE.
+            //
+            // Phase 2b : ce garde couvrait tout OnPointerClick, donc il coupait aussi
+            // le clic DROIT — il était impossible de poser un drapeau en arène, alors
+            // qu ArenaGrid.RevealCell testait déjà cell.IsFlagged, un test que rien ne
+            // pouvait rendre vrai. Il ne bloque plus que le clic gauche.
+            if (SuppressDirectClick) return;
+
             // Révélation DIRECTE d'une case cachée (clic sur la case, sans le héros) =
             // débridage dev. Après l'apparition du héros, réservée au CHEAT GameModeConfig
             // (ÉPÉE uniquement). Sinon → on ne révèle pas ici : le HeroController gère

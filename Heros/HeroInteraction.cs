@@ -8,7 +8,7 @@ public class HeroInteraction : MonoBehaviour
 {
     public static HeroInteraction Instance { get; private set; }
 
-    private float _cellStep = 1.05f;
+    private float _cellStep = GridGeometry.CellStep;
 
     private void Awake()
     {
@@ -18,7 +18,7 @@ public class HeroInteraction : MonoBehaviour
 
     private void Start()
     {
-        _cellStep = GridManager.Instance?.CellStep ?? 1.05f;
+        _cellStep = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
     }
 
     private void OnEnable()
@@ -33,7 +33,7 @@ public class HeroInteraction : MonoBehaviour
 
     private void OnGrid(OnGridGenerated e)
     {
-        _cellStep = GridManager.Instance?.CellStep ?? _cellStep;
+        _cellStep = ActiveGrid.Current?.CellStep ?? _cellStep;
     }
 
     /// <summary>Convertit une pos grille en pos monde via la grille active (surface/cave).</summary>

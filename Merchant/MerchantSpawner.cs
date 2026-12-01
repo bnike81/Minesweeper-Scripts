@@ -81,7 +81,7 @@ public class MerchantSpawner : MonoBehaviour
     {
         if (_spawned || evt.Level != _spawnAtLevel) return;
 
-        _cellStep = GridManager.Instance?.CellStep ?? 1.05f;
+        _cellStep = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
 
         int borderY = evt.OldHeight;
         int yMin = borderY + _edgeMargin;
@@ -125,7 +125,7 @@ public class MerchantSpawner : MonoBehaviour
 
         Debug.Log($"[MerchantSpawner] Zone={zone} pos={_origin} level={evt.Level}");
 
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
         if (gm != null)
         {
             gm.ReserveCircle(_origin.x, _origin.y, _protectionRadius);
@@ -140,8 +140,8 @@ public class MerchantSpawner : MonoBehaviour
     {
         if (_spawned || evt.Level != _spawnAtLevel) return;
 
-        _cellStep = GridManager.Instance?.CellStep ?? 1.05f;
-        var gm = GridManager.Instance;
+        _cellStep = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
+        var gm = ActiveGrid.Current;
         if (gm == null) return;
 
         SpawnMerchantAtOrigin(gm.Width, gm.Height);
@@ -180,7 +180,7 @@ public class MerchantSpawner : MonoBehaviour
         int n = slots.Count;
         while (n > 1) { n--; int k = _rng.Next(n + 1); (slots[k], slots[n]) = (slots[n], slots[k]); }
 
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
         int placed = 0;
         foreach (var (off, ord) in slots)
         {
@@ -216,7 +216,7 @@ public class MerchantSpawner : MonoBehaviour
         {
             if (_occupiedCells.Contains(pos)) continue;
             if (!MinesweeperLogic.IsInBounds(pos.x, pos.y,
-                GridManager.Instance.Width, GridManager.Instance.Height)) continue;
+                ActiveGrid.Current.Width, ActiveGrid.Current.Height)) continue;
 
             var go = SpawnObject(_merchantPrefab, pos, "Aldric", _merchantScale, 5);
 
@@ -236,7 +236,7 @@ public class MerchantSpawner : MonoBehaviour
 
     private GameObject SpawnObject(GameObject prefab, Vector2Int gridPos, string label, float scale, int order)
     {
-        float step = _cellStep > 0 ? _cellStep : 1.05f;
+        float step = _cellStep > 0 ? _cellStep : GridGeometry.CellStep;
         Vector3 wPos = new Vector3(gridPos.x * step, gridPos.y * step, 0f);
 
         var go = Instantiate(prefab, wPos, Quaternion.identity, null);

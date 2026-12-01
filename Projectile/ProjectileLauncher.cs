@@ -89,7 +89,7 @@ public class ProjectileLauncher : MonoBehaviour
         Debug.Log("[Projectile] GO cree: " + go.name
             + " layer=CellContent order=15");
 
-        float cellStep = GridManager.Instance?.CellStep ?? 1.05f;
+        float cellStep = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
         float dist = Vector3.Distance(from, to);
         float distCells = dist / cellStep;
 

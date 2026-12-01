@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.UI;
 using TMPro;
 
@@ -36,6 +36,32 @@ public class TooltipUI : MonoBehaviour
 
         Hide();
     }
+
+    // =========================================================================
+    // Masquage automatique aux changements de zone
+    //
+    // Le tooltip est affiché par des survols d objets — OnMouseEnter sur un
+    // portail de grotte, sur la zone de sortie d une cabane… — et masqué par le
+    // OnMouseExit correspondant. Mais en quittant une zone, ces objets sont
+    // DÉSACTIVÉS : Unity n envoie alors aucun OnMouseExit, et le tooltip restait
+    // affiché en surface, figé sur le texte du portail ou de la cabane.
+    //
+    // On s abonne donc au DÉBUT de chaque transition de zone. Un seul endroit
+    // couvre tous les cas — grotte, intérieur, arène — et tous ceux à venir,
+    // plutôt qu un Hide() à ne pas oublier dans chaque sortie.
+    // =========================================================================
+
+    private void OnEnable()
+    {
+        EventBus.Subscribe<OnZoneTransitionStart>(OnZoneChange);
+    }
+
+    private void OnDisable()
+    {
+        EventBus.Unsubscribe<OnZoneTransitionStart>(OnZoneChange);
+    }
+
+    private void OnZoneChange(OnZoneTransitionStart e) => Hide();
 
     private void Update()
     {

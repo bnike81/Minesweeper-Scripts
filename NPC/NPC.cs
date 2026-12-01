@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.EventSystems;
 using TMPro;
 
@@ -132,7 +132,7 @@ public class NPC : MonoBehaviour, IPointerClickHandler, IPointerEnterHandler, IP
         var hero = HeroController.Instance;
         if (hero != null)
         {
-            float cs = GridManager.Instance?.CellStep ?? 1.05f;
+            float cs = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
             int hx = Mathf.RoundToInt(hero.transform.position.x / cs);
             int hy = Mathf.RoundToInt(hero.transform.position.y / cs);
             int nx = Mathf.RoundToInt(transform.position.x / cs);

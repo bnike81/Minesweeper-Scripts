@@ -42,6 +42,81 @@ public class UndergroundGrid : MonoBehaviour, IGridContext
         Debug.Log($"[UndergroundGrid] Ennemi vaincu à ({x},{y})");
     }
 
+    // =========================================================================
+    // Réservation de zones (chantier ②, phase 2b)
+    //
+    // Miroir de GridManager : c est ce qui permet aux SECTEURS (ferme du berger,
+    // campement, marchand) d exister en grotte. Les spawners réservent un disque
+    // autour du secteur, et PlaceDangers n y place aucun ennemi — sans toucher au
+    // visuel, donc le secteur reste indistinct jusqu à ce qu on le découvre.
+    // =========================================================================
+
+    private readonly HashSet<(int, int)> _reservedCells = new HashSet<(int, int)>();
+
+    public void ReserveCircle(int centerX, int centerY, float radius)
+    {
+        int r = Mathf.CeilToInt(radius);
+        for (int dx = -r; dx <= r; dx++)
+            for (int dy = -r; dy <= r; dy++)
+            {
+                // Cercle : distance euclidienne, comme en surface
+                if (dx * dx + dy * dy > radius * radius) continue;
+
+                int nx = centerX + dx;
+                int ny = centerY + dy;
+                if (!MinesweeperLogic.IsInBounds(nx, ny, _width, _height)) continue;
+
+                _reservedCells.Add((nx, ny));
+                // On ne change PAS le type de case : un sol reste un sol,
+                // seuls les dangers sont exclus.
+            }
+    }
+
+    public void ClearReservedZones() => _reservedCells.Clear();
+    public int ReservedCount => _reservedCells.Count;
+    public bool IsCellReserved(int x, int y) => _reservedCells.Contains((x, y));
+
+    // =========================================================================
+    // Drapeaux et déplacement d ennemi (chantier ②, phase 2b)
+    // =========================================================================
+
+    /// <summary>
+    /// Pose / retire un drapeau sur une case de grotte.
+    /// Aucune vue de grotte ne déclenche encore le clic droit — UndergroundCellView
+    /// gère son propre OnPointerClick sans branche drapeau — mais la logique est
+    /// ici, correcte, et le jour où on câble le clic droit en grotte il n y aura
+    /// rien à écrire côté grille.
+    /// </summary>
+    public void ToggleFlag(int x, int y)
+    {
+        var cell = GetCell(x, y);
+        if (cell == null || cell.IsRevealed) return;
+
+        cell.ToggleFlag();
+        UndergroundCellView.RefreshAllViews();
+        EventBus.Publish(new OnCellFlagged { X = x, Y = y, IsFlagged = cell.IsFlagged });
+    }
+
+    /// <summary>
+    /// Déplace le contenu ennemi d une case vers une autre, pour les rondes.
+    ///
+    /// Avant la phase 2b, EnemyRoamingSystem appelait GridManager.Instance en dur :
+    /// pendant que le héros était en grotte, les rondes déplaçaient des ennemis de
+    /// la grille de SURFACE. Silencieux, mais ça remaniait la carte d aventure.
+    /// </summary>
+    public void MoveEnemyOnGrid(int fromX, int fromY, int toX, int toY)
+    {
+        var fromCell = GetCell(fromX, fromY);
+        var toCell = GetCell(toX, toY);
+        if (fromCell == null || toCell == null) return;
+
+        toCell.Content = fromCell.Content;
+        fromCell.Content = CellContent.Empty;
+
+        MinesweeperLogic.ComputeAllAdjacencies(_grid, _width, _height);
+        UndergroundCellView.RefreshFloorNumbers();
+    }
+
     // ── IGridContext ──────────────────────────────────────────────────────────
 
     public int Width => _width;
@@ -267,6 +342,9 @@ public class UndergroundGrid : MonoBehaviour, IGridContext
                 if (y < 0 || y >= _height) continue;
                 if (!_isFloor[x, y]) continue;
                 if (excluded.Contains((x, y))) continue;
+                // Zones réservées par les secteurs (ferme, campement, marchand) :
+                // aucun danger n y est placé. Chantier ②, phase 2b.
+                if (_reservedCells.Contains((x, y))) continue;
                 var cell = _grid[x, y];
                 if (cell != null && cell.Content == CellContent.Empty)
                     available.Add(cell);

@@ -201,7 +201,15 @@ public class UndergroundCellView : MonoBehaviour, IPointerClickHandler
         Vector3 worldPos = ug.GridToWorld(_cell.X, _cell.Y);
         var go = Object.Instantiate(data.prefab, worldPos, Quaternion.identity);
 
-        // Parent dans CaveSpawner.EnemiesContainer si disponible
+        // Parent dans CaveSpawner.EnemiesContainer si disponible, SINON sous la
+        // racine du contenu souterrain.
+        //
+        // Le repli compte : un ennemi de grotte non parenté sous le sous-sol est un
+        // objet libre, que la bascule de visibilité des zones ne gère pas. Il
+        // restait actif à la sortie et s affichait en SURFACE — avec sa perception
+        // qui continuait de tourner, donc ses indicateurs « ! » et « ? ». Parenté
+        // sous le sous-sol, il est montré et masqué avec lui sans que personne ait
+        // à y penser.
         var cm = CaveManager.Instance;
         if (cm != null)
         {
@@ -210,6 +218,10 @@ public class UndergroundCellView : MonoBehaviour, IPointerClickHandler
             {
                 spawner.EnsureContainers();
                 go.transform.SetParent(spawner.EnemiesContainer);
+            }
+            else
+            {
+                go.transform.SetParent(cm.UndergroundContentRoot, true);
             }
         }
 

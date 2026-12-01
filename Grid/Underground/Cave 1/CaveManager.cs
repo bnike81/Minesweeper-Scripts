@@ -74,6 +74,131 @@ public class CaveManager : MonoBehaviour
     public Transform UndergroundContentRoot =>
         _undergroundContent != null ? _undergroundContent.transform : transform;
 
+    /// <summary>
+    /// Cet objet appartient-il au SOUS-SOL ? Test faisant AUTORITÉ, utilisé par
+    /// SceneLoader pour ne pas traiter les objets de grotte comme des objets de
+    /// surface égarés.
+    ///
+    /// POURQUOI — correction de la transition MainGrid ↔ Underground.
+    ///
+    /// SceneLoader.HideDynamicSurfaceObjects() cache tout EnemyInstance,
+    /// GroundItem, TrapInstance, NPC… qui n est PAS dans la scène MainGrid. Son
+    /// intention est de rattraper les objets de SURFACE nés dans une autre scène,
+    /// parce que MainGrid n était pas la scène active au moment du spawn. Mais
+    /// « pas dans MainGrid » est aussi vrai de TOUT objet de grotte — d où le
+    /// comportement observé : les ennemis découverts en grotte réapparaissaient en
+    /// surface avec leurs indicateurs de perception, disparaissaient de la grotte
+    /// au retour, et revenaient en surface à la sortie suivante.
+    ///
+    /// Le test est volontairement indépendant du placement dans la hiérarchie : il
+    /// accepte la racine du contenu souterrain ET les conteneurs de chaque
+    /// CaveSpawner enregistré, où que ceux-ci se trouvent dans la scène.
+    /// </summary>
+    // =========================================================================
+    // [CaveDiag] RECENSEMENT TEMPORAIRE — à retirer une fois le diagnostic fait
+    //
+    // Recense tous les EnemyInstance et GroundItem de la scène aux moments clés de
+    // la transition, avec leur parent, leur état actif propre et hérité. Trois
+    // issues possibles, et le log les distingue sans ambiguïté :
+    //
+    //   - l objet est ABSENT du recensement      -> il a été détruit
+    //   - actifSoi=False                         -> quelqu un l a désactivé lui
+    //   - actifSoi=True mais actifHier=False     -> c est un PARENT qui le masque,
+    //                                               et le log dit lequel
+    //
+    // Filtre la console sur « [CaveDiag] ».
+    // =========================================================================
+
+    private void CaveCensus(string moment)
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"[CaveDiag] ===== {moment} =====");
+
+        var root = UndergroundContentRoot;
+        sb.AppendLine($"[CaveDiag] racine sous-sol = " +
+                      $"{(root != null ? root.name : "NULL")} " +
+                      $"actifSoi={(root != null && root.gameObject.activeSelf)} " +
+                      $"actifHier={(root != null && root.gameObject.activeInHierarchy)}");
+
+        foreach (var s in _spawners)
+        {
+            if (s == null) continue;
+            sb.AppendLine($"[CaveDiag] spawner cave={s.CaveIndex} " +
+                          $"cells={Desc(s.CellsContainer)} " +
+                          $"enemies={Desc(s.EnemiesContainer)} " +
+                          $"items={Desc(s.ItemsContainer)}");
+        }
+
+        Census<EnemyInstance>(sb, "ENNEMI");
+        Census<GroundItem>(sb, "OBJET");
+
+        Debug.Log(sb.ToString());
+    }
+
+    private static string Desc(Transform t)
+        => t == null ? "NULL"
+                     : $"{t.name}(enfants={t.childCount},actifSoi={t.gameObject.activeSelf})";
+
+    private void Census<T>(System.Text.StringBuilder sb, string label)
+        where T : MonoBehaviour
+    {
+        var all = FindObjectsByType<T>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        int n = 0;
+        foreach (var c in all)
+        {
+            if (c == null) continue;
+            var go = c.gameObject;
+            bool souterrain = BelongsToUnderground(go);
+            // On ne journalise que ce qui est censé appartenir au sous-sol, pour
+            // ne pas noyer la console avec toute la surface.
+            if (!souterrain) continue;
+            n++;
+            sb.AppendLine($"[CaveDiag]   {label} '{go.name}' " +
+                          $"parent={(go.transform.parent != null ? go.transform.parent.name : "AUCUN")} " +
+                          $"actifSoi={go.activeSelf} actifHier={go.activeInHierarchy} " +
+                          $"pos={go.transform.position} scene={go.scene.name}");
+        }
+        sb.AppendLine($"[CaveDiag]   -> {n} {label}(s) rattache(s) au sous-sol");
+
+        // Et ceux qui ne sont rattachés à RIEN de souterrain : les orphelins, qui
+        // sont la cause probable s il en reste.
+        int orphelins = 0;
+        foreach (var c in all)
+        {
+            if (c == null) continue;
+            var go = c.gameObject;
+            if (BelongsToUnderground(go)) continue;
+            if (go.transform.parent == null) orphelins++;
+        }
+        sb.AppendLine($"[CaveDiag]   -> {orphelins} {label}(s) SANS PARENT (orphelins)");
+    }
+
+    public static bool BelongsToUnderground(GameObject go)
+    {
+        if (go == null) return false;
+        var cm = Instance;
+        if (cm == null) return false;
+
+        var t = go.transform;
+
+        // 1. Sous la racine du contenu souterrain.
+        var root = cm.UndergroundContentRoot;
+        if (root != null && t.IsChildOf(root)) return true;
+
+        // 2. Sous un CaveSpawner ou l un de ses conteneurs (cellules, ennemis,
+        //    objets), même si ce spawner est placé ailleurs dans la scène.
+        foreach (var s in cm._spawners)
+        {
+            if (s == null) continue;
+            if (t.IsChildOf(s.transform)) return true;
+            if (s.CellsContainer != null && t.IsChildOf(s.CellsContainer)) return true;
+            if (s.EnemiesContainer != null && t.IsChildOf(s.EnemiesContainer)) return true;
+            if (s.ItemsContainer != null && t.IsChildOf(s.ItemsContainer)) return true;
+        }
+
+        return false;
+    }
+
     /// <summary>Retourne le Y min et max de la cave active dans la grille.</summary>
     public (int minY, int maxY) GetCaveYRange(int caveIndex)
     {
@@ -383,6 +508,8 @@ public class CaveManager : MonoBehaviour
             spawner.ItemsContainer?.gameObject.SetActive(isActive);
         }
 
+        CaveCensus($"APRES RE-ENTREE cave={ci}");  // [CaveDiag] à retirer après diagnostic
+
         _fog?.UpdateVision(spawnGrid.x, spawnGrid.y);
         TooltipUI.Hide();
 
@@ -414,7 +541,9 @@ public class CaveManager : MonoBehaviour
 
         _activeLink = exitLink.Value;
 
+        CaveCensus("AVANT SORTIE");           // [CaveDiag] à retirer après diagnostic
         _undergroundContent?.SetActive(false);
+        CaveCensus("APRES masquage grotte");  // [CaveDiag] à retirer après diagnostic
         SceneLoader.Instance?.ExitUnderground();
         EventBus.Subscribe<OnZoneTransitionComplete>(OnReturnToSurface);
 

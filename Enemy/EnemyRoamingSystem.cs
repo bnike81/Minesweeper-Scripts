@@ -24,7 +24,7 @@ using System.Collections.Generic;
 ///   3. Assigner les 12 arrays de sprites shake dans l'Inspector
 ///
 /// DEPENDANCES (patches a appliquer) :
-///   - GridManager.MoveEnemyOnGrid(fromX, fromY, toX, toY) — Option B
+///   - IGridContext.MoveEnemyOnGrid(fromX, fromY, toX, toY) — Option B, sur la grille ACTIVE
 ///   - ITreeLayer.TreeLayerRenderer { get; } — propriete exposee
 ///   - ForestCellView / BeachCellView : implementer TreeLayerRenderer
 /// </summary>
@@ -264,7 +264,14 @@ public class EnemyRoamingSystem : MonoBehaviour
             return;
         }
 
-        var gm = GridManager.Instance;
+        // Grille ACTIVE, et non plus GridManager en dur (chantier ②, phase 2b).
+        //
+        // Avant, le cycle de ronde lisait toujours la grille de SURFACE : pendant
+        // que le héros explorait une grotte, les rondes déplaçaient des ennemis
+        // cachés de la carte d aventure. Silencieux, mais ça remaniait la surface
+        // dans le dos du joueur. Le reste de ce système utilisait déjà
+        // ActiveGrid.Current (lignes 473 et 613) — seul le cœur ne suivait pas.
+        var gm = ActiveGrid.Current;
         if (gm == null) return;
 
         int w = gm.Width;
@@ -342,7 +349,7 @@ public class EnemyRoamingSystem : MonoBehaviour
     /// aleatoire de 1 a 3 secondes entre chaque vague.
     /// </summary>
     private IEnumerator ExecuteRoamingWaves(
-        List<(int x, int y, CellContent content)> enemies, GridManager gm)
+        List<(int x, int y, CellContent content)> enemies, IGridContext gm)
     {
         if (enemies.Count == 0) yield break;
 
@@ -389,9 +396,9 @@ public class EnemyRoamingSystem : MonoBehaviour
 
     /// <summary>
     /// Deplace un ennemi CACHE (pas d'EnemyInstance, juste CellContent dans la grille).
-    /// Swap le contenu via GridManager, puis lance l'animation shake.
+    /// Swap le contenu via la grille active (IGridContext), puis lance l'animation shake.
     /// </summary>
-    private void MoveHiddenEnemy(int oldX, int oldY, CellContent content, GridManager gm)
+    private void MoveHiddenEnemy(int oldX, int oldY, CellContent content, IGridContext gm)
     {
         // Trouver les cases adjacentes valides
         _validDirsBuffer.Clear();
@@ -424,7 +431,7 @@ public class EnemyRoamingSystem : MonoBehaviour
         int newX = oldX + chosen.dx;
         int newY = oldY + chosen.dy;
 
-        // ── Option B : deleguer le swap de contenu a GridManager ──
+        // ── Option B : deleguer le swap de contenu a la grille active ──
         gm.MoveEnemyOnGrid(oldX, oldY, newX, newY);
 
         // Enregistrer le cooldown sur la NOUVELLE position
@@ -496,7 +503,7 @@ public class EnemyRoamingSystem : MonoBehaviour
     /// (2 cases) ou un shake ours (3 hauteurs x 2 colonnes).
     /// Aucun visuel en grotte.
     /// </summary>
-    private void TriggerFoliageShake(int departX, int departY, bool isBear, GridManager gm)
+    private void TriggerFoliageShake(int departX, int departY, bool isBear, IGridContext gm)
     {
         // Pas d'animation en grotte
         if (CaveManager.Instance != null && CaveManager.Instance.IsInCave)
@@ -823,7 +830,7 @@ public class EnemyRoamingSystem : MonoBehaviour
     // UTILITAIRES
     // =========================================================================
 
-    private bool HasValidAdjacentCell(GridManager gm, int cx, int cy)
+    private bool HasValidAdjacentCell(IGridContext gm, int cx, int cy)
     {
         int w = gm.Width;
         int h = gm.Height;

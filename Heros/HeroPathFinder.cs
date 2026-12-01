@@ -21,7 +21,7 @@ public class HeroPathfinder : MonoBehaviour
     // Cache obstacles - reconstruit avant chaque A*
     private static readonly HashSet<Vector2Int> _blockedCache = new HashSet<Vector2Int>();
     private bool _cacheBuilt = false;
-    private float _cellStep = 1.05f;
+    private float _cellStep = GridGeometry.CellStep;
 
     private void Awake()
     {
@@ -31,13 +31,13 @@ public class HeroPathfinder : MonoBehaviour
 
     private void Start()
     {
-        _cellStep = GridManager.Instance?.CellStep ?? 1.05f;
+        _cellStep = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
     }
 
     private void OnEnable() { EventBus.Subscribe<OnGridGenerated>(OnGrid); }
     private void OnDisable() { EventBus.Unsubscribe<OnGridGenerated>(OnGrid); }
     private void OnGrid(OnGridGenerated e)
-        => _cellStep = GridManager.Instance?.CellStep ?? _cellStep;
+        => _cellStep = ActiveGrid.Current?.CellStep ?? _cellStep;
 
     // =========================================================================
     // API publique - appelee par HeroController
@@ -46,23 +46,34 @@ public class HeroPathfinder : MonoBehaviour
     public void BuildBlockedCache()
     {
         _blockedCache.Clear();
-        float step = _cellStep;
+
+        // Conversion monde -> grille DÉLÉGUÉE à la grille active (chantier ②, 2d).
+        //
+        // Avant, chaque boucle ci-dessous faisait sa propre division :
+        //     int wy = Mathf.RoundToInt(obj.transform.position.y / step);
+        // Or UndergroundGrid applique un décalage _worldOriginY dans son
+        // GridToWorld / WorldToGrid. En grotte, cette division produisait donc un
+        // indice GLOBAL, alors que IsBlocked() est interrogé en coordonnées
+        // LOCALES à la couche : les deux ne se rencontraient pas. Ça ne se voyait
+        // pas, parce que les grottes ne contiennent aujourd hui que des ennemis —
+        // qui sont ajoutés plus bas via ei.GridX/GridY, donc correctement. Le jour
+        // où un décor ou un PNJ existera sous terre, ça se verrait.
+        var grid = ActiveGrid.Current;
+        if (grid == null) { _cacheBuilt = true; return; }
 
         // ── WorldObject — EXCLURE les GroundItem (fix v13 precedent) ─────────
         foreach (var wo in FindObjectsOfType<WorldObject>())
         {
             if (wo.GetComponent<GroundItem>() != null) continue;
-            int wx = Mathf.RoundToInt(wo.transform.position.x / step);
-            int wy = Mathf.RoundToInt(wo.transform.position.y / step);
-            _blockedCache.Add(new Vector2Int(wx, wy));
+            var gp = grid.WorldToGrid(wo.transform.position);
+            _blockedCache.Add(gp);
         }
 
         // ── NPC ──────────────────────────────────────────────────────────────
         foreach (var npc in FindObjectsOfType<NPC>())
         {
-            int wx = Mathf.RoundToInt(npc.transform.position.x / step);
-            int wy = Mathf.RoundToInt(npc.transform.position.y / step);
-            _blockedCache.Add(new Vector2Int(wx, wy));
+            var gp = grid.WorldToGrid(npc.transform.position);
+            _blockedCache.Add(gp);
         }
 
         // ── EnemyInstance — v13 FIX : utiliser GridX/GridY, pas transform ────
@@ -78,17 +89,15 @@ public class HeroPathfinder : MonoBehaviour
         // ── MerchantNPC ──────────────────────────────────────────────────────
         foreach (var m in FindObjectsOfType<MerchantNPC>())
         {
-            int wx = Mathf.RoundToInt(m.transform.position.x / step);
-            int wy = Mathf.RoundToInt(m.transform.position.y / step);
-            _blockedCache.Add(new Vector2Int(wx, wy));
+            var gp = grid.WorldToGrid(m.transform.position);
+            _blockedCache.Add(gp);
         }
 
         // ── CampfireNPC ──────────────────────────────────────────────────────
         foreach (var c in FindObjectsOfType<CampfireNPC>())
         {
-            int wx = Mathf.RoundToInt(c.transform.position.x / step);
-            int wy = Mathf.RoundToInt(c.transform.position.y / step);
-            _blockedCache.Add(new Vector2Int(wx, wy));
+            var gp = grid.WorldToGrid(c.transform.position);
+            _blockedCache.Add(gp);
         }
 
         _cacheBuilt = true;
@@ -101,13 +110,36 @@ public class HeroPathfinder : MonoBehaviour
         // Cases montagne = infranchissables
         var cell = gm.GetCell(pos.x, pos.y);
         if (cell != null && (cell.IsMountainReserved || cell.IsCoastWater)) return true;
+
+        // ── Obstacles STRUCTURELS de l intérieur ──────────────────────────────
+        //
+        // En intérieur, les murs ne sont pas des cases « non révélées » : toutes
+        // les cellules d IndoorTilemapGrid sont ForceReveal() dès la construction,
+        // parce qu une cabane n a rien à cacher. Les obstacles y viennent des
+        // tuiles (wallBackground, collisions, absence de background), que seule
+        // IndoorTilemapGrid.IsBlocked sait lire. Sans ce test, une fois les bornes
+        // corrigées, le héros traverserait les murs de la cabane.
+        //
+        // Le test est volontairement LIMITÉ à l intérieur. Sur la surface,
+        // GridManager.IsBlocked répond « case dangereuse ET révélée » — donc un
+        // piège révélé. Or marcher sur un piège est une mécanique du jeu : le
+        // héros doit pouvoir s y faire prendre. Déléguer partout interdirait de
+        // marcher sur les pièges. La sémantique d IsBlocked diffère donc d une
+        // grille à l autre, et c est une question à reprendre proprement — elle
+        // est notée, mais ce n est pas une correction de bug.
+        if (ActiveGrid.Layer == GridLayer.Indoor && gm.IsBlocked(pos.x, pos.y))
+            return true;
+
         if (!IsRevealed(pos, gm)) return true;
         return _cacheBuilt && _blockedCache.Contains(pos);
     }
 
-    // Surcharge pour compatibilité GridManager direct
-    public bool IsBlocked(Vector2Int pos, GridManager gm, Vector2Int heroPos)
-        => IsBlocked(pos, (IGridContext)gm, heroPos);
+    // La surcharge « compatibilité GridManager direct » a été SUPPRIMÉE ici
+    // (chantier ②, phase 2c). Elle ne faisait que transtyper son paramètre en
+    // IGridContext et rappeler la vraie méthode ci-dessus. Tous les appelants
+    // passent déjà un IGridContext — à l intérieur de ce fichier comme depuis
+    // HeroController, qui fournit ActiveGrid.Current — donc elle ne servait plus,
+    // et la garder après migration en aurait fait un doublon exact.
 
     public bool IsRevealed(Vector2Int p, IGridContext gm)
     {
@@ -116,8 +148,30 @@ public class HeroPathfinder : MonoBehaviour
         return cell != null && cell.IsRevealed;
     }
 
+    /// <summary>
+    /// Bornes de la grille ACTIVE — on les demande à la grille.
+    ///
+    /// C était auparavant :
+    ///     p.x >= 0 && p.y >= 0 && p.x < gm.Width && p.y < gm.Height
+    ///
+    /// Ce test suppose qu une grille commence à (0,0). C est vrai de la surface, de
+    /// la grotte et de l arène — mais PAS de l intérieur : IndoorTilemapGrid tire
+    /// ses bornes du cellBounds de sa Tilemap, donc son origine est l endroit où
+    /// les tuiles ont été peintes, souvent négatif. Width et Height n y sont que la
+    /// TAILLE (_bounds.size), pas le maximum atteignable.
+    ///
+    /// Conséquence : dans une cabane dont les tuiles commencent à x = -4, toutes
+    /// les cases de x négatif étaient jugées hors grille. IsRevealed renvoyait donc
+    /// false, IsBlocked renvoyait true, et le héros ne pouvait aller nulle part —
+    /// ni se déplacer, ni ressortir : il restait planté sur la case de la porte.
+    ///
+    /// IGridContext.IsInBounds existe déjà et chaque grille l implémente avec ses
+    /// VRAIES bornes. Pour la surface, la grotte et l arène le résultat est
+    /// identique au test précédent (leurs IsInBounds sont bien 0-basés), donc ce
+    /// changement n a aucun effet là-bas.
+    /// </summary>
     public bool InBounds(Vector2Int p, IGridContext gm)
-        => p.x >= 0 && p.y >= 0 && p.x < gm.Width && p.y < gm.Height;
+        => gm != null && gm.IsInBounds(p.x, p.y);
 
     public float Heuristic(Vector2Int a, Vector2Int b)
     {

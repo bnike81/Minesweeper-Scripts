@@ -86,7 +86,7 @@ public class CameraController : MonoBehaviour
     private void OnGridExtended(OnGridExtended evt)
     {
         UpdateCameraHalfSize();
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
         if (gm != null) ComputeLimits(gm.Width, gm.Height);
     }
 
@@ -194,7 +194,7 @@ public class CameraController : MonoBehaviour
 
     private float GetCellStep()
     {
-        var gm = GridManager.Instance;
-        return gm != null ? gm.CellStep : 1.05f;
+        var gm = ActiveGrid.Current;
+        return gm != null ? gm.CellStep : GridGeometry.CellStep;
     }
 }

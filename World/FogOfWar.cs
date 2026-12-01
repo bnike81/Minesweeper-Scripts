@@ -3,7 +3,13 @@ using System.Collections;
 using System.Collections.Generic;
 
 /// <summary>
-/// FogOfWar - Brouillard de guerre progressif sur la grille.
+/// FogOfWar - Brouillard de guerre progressif sur la grille ACTIVE.
+///
+/// Chantier ②, phase 2b : ce système lisait GridManager.Instance en dur, 9 fois.
+/// Il dimensionnait donc toujours son brouillard sur la grille de SURFACE — ses
+/// dimensions, son pas de case, ses cases — quelle que soit la couche où se
+/// trouvait le héros. Il passe désormais par ActiveGrid.Current, donc il suit la
+/// couche jouée (surface, grotte, intérieur, arène).
 /// </summary>
 public class FogOfWar : MonoBehaviour
 {
@@ -40,7 +46,7 @@ public class FogOfWar : MonoBehaviour
     private bool _isBuilding = false;
     public bool IsBuilding => _isBuilding;
     private Sprite _whiteSprite;
-    private float _cellStep = 1.05f;
+    private float _cellStep = GridGeometry.CellStep;
 
     // -------------------------------------------------------------------------
 
@@ -99,7 +105,7 @@ public class FogOfWar : MonoBehaviour
 
     private void OnGridExtended(OnGridExtended e)
     {
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
         if (gm == null) return;
         _cellStep = gm.CellStep;
         // Mémoriser la taille max — une seule coroutine construira tout
@@ -115,7 +121,7 @@ public class FogOfWar : MonoBehaviour
 
     private void OnGridGenerated(OnGridGenerated e)
     {
-        _cellStep = GridManager.Instance?.CellStep ?? _cellStep;
+        _cellStep = ActiveGrid.Current?.CellStep ?? _cellStep;
         ClearAll();
         if (_buildCoroutine != null) StopCoroutine(_buildCoroutine);
         _buildCoroutine = StartCoroutine(BuildFogNextFrame(e.Width, e.Height));
@@ -124,7 +130,7 @@ public class FogOfWar : MonoBehaviour
     private void OnCellsRevealed(OnCellsRevealed e)
     {
         if (!_enabled) return;
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
         if (gm == null) return;
 
         // Mettre à jour les cases révélées + leurs voisines dans le rayon
@@ -156,9 +162,9 @@ public class FogOfWar : MonoBehaviour
         _isBuilding = true;
         yield return WaitCache.EndOfFrame;
 
-        _cellStep = GridManager.Instance?.CellStep ?? _cellStep;
+        _cellStep = ActiveGrid.Current?.CellStep ?? _cellStep;
         int stepPx = Mathf.RoundToInt(_cellStep * 16f);
-        float cellSize = GridManager.Instance?.CellSize ?? (_cellStep - 0.04f);
+        float cellSize = ActiveGrid.Current?.CellSize ?? (_cellStep - 0.04f);
 
         // Phase 1 : créer les overlays manquants — étalé sur plusieurs frames
         int created = 0;
@@ -166,7 +172,7 @@ public class FogOfWar : MonoBehaviour
             for (int y = 0; y < height; y++)
             {
                 if (_overlays.ContainsKey((x, y))) continue;
-                var cell = GridManager.Instance?.GetCell(x, y);
+                var cell = ActiveGrid.Current?.GetCell(x, y);
                 if (cell != null && cell.IsMountainPlateau) continue;
                 float wx = (x * stepPx) / 16f;
                 float wy = (y * stepPx) / 16f;
@@ -178,7 +184,7 @@ public class FogOfWar : MonoBehaviour
             }
 
         // Phase 2 : rafraîchir les états — étalé sur plusieurs frames
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
         if (gm != null)
         {
             int refreshed = 0;
@@ -203,7 +209,7 @@ public class FogOfWar : MonoBehaviour
     // Création synchrone des overlays manquants — utilisée pendant ExtendGrid rapide
     private void BuildFogSync(int width, int height)
     {
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
         int stepPx = Mathf.RoundToInt(_cellStep * 16f);
         float cellSize = gm?.CellSize ?? (_cellStep - 0.04f);
 
@@ -250,14 +256,14 @@ public class FogOfWar : MonoBehaviour
 
     public void RefreshAll()
     {
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
         if (gm == null) return;
         for (int x = 0; x < gm.Width; x++)
             for (int y = 0; y < gm.Height; y++)
                 UpdateCell(x, y, gm);
     }
 
-    private void UpdateCell(int x, int y, GridManager gm)
+    private void UpdateCell(int x, int y, IGridContext gm)
     {
         if (!_overlays.TryGetValue((x, y), out var sr) || sr == null) return;
 
@@ -298,7 +304,7 @@ public class FogOfWar : MonoBehaviour
         }
         sr.color = new Color(_fogColor.r, _fogColor.g, _fogColor.b, alpha);
     }
-    private int GetMinDist(int x, int y, GridManager gm)
+    private int GetMinDist(int x, int y, IGridContext gm)
     {
         for (int d = 1; d <= _visibilityRange; d++)
             for (int dx = -d; dx <= d; dx++)
@@ -313,7 +319,7 @@ public class FogOfWar : MonoBehaviour
         return _visibilityRange + 1;
     }
 
-    private float GetExactDist(int x, int y, GridManager gm)
+    private float GetExactDist(int x, int y, IGridContext gm)
     {
         // Limité au rayon de visibilité — pas de parcours de toute la grille
         float minDist = _visibilityRange + 1f;

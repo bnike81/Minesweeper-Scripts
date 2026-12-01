@@ -29,6 +29,18 @@ public class CellViewCuller : MonoBehaviour
         Instance = this;
     }
 
+    /// <summary>
+    /// GridManager est VOULU ici, et reste (chantier ②, phase 2c).
+    ///
+    /// Ce culler ne gère que les vues de cases de la SURFACE : c est GridManager
+    /// lui-même qui les enregistre (voir Register ci-dessous, appelé par
+    /// GridManager.SpawnOneCellView), et les autres couches ont leur propre
+    /// affichage — UndergroundCellView pour les grottes, StageVisuals pour l arène.
+    /// Son tableau de renderers est de plus dimensionné UNE SEULE FOIS, avec une
+    /// marge en hauteur (Mathf.Max(Height, 200)) pour encaisser l extension de
+    /// grille au level-up : un mécanisme propre à la surface, qui est la seule
+    /// grille à grandir vers le haut.
+    /// </summary>
     private void Start()
     {
         _gm = GridManager.Instance;

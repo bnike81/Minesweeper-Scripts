@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -92,7 +92,7 @@ public class SmokeEffect : DeployableEffect
     {
         EnsureSprite();
         var grid = ActiveGrid.Current;
-        float step = grid != null ? grid.CellStep : 1.05f;
+        float step = grid != null ? grid.CellStep : GridGeometry.CellStep;
         int order = (Layer == GridLayer.Underground) ? _sortingOrderCave : _sortingOrderSurface;
 
         foreach (var (cx, cy) in _cells)

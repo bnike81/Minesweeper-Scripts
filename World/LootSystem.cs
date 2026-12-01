@@ -94,7 +94,7 @@ public class LootSystem : MonoBehaviour
     private void OnRunStarted(OnRunStarted evt)
     {
         _rng = new System.Random();
-        _droppedCells = new HashSet<(int, int)>();
+        _droppedCells = new HashSet<(GridLayer, int, int)>();
     }
 
     // -------------------------------------------------------------------------
@@ -107,30 +107,32 @@ public class LootSystem : MonoBehaviour
         if (ArenaGrid.Instance != null) return;
 
         if (_rng == null) _rng = new System.Random();
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
         if (gm == null) return;
+
+        GridLayer layer = ActiveGrid.Layer;
 
         foreach (var c in evt.Cells)
         {
             if (c.Content != CellContent.Empty && c.Content != CellContent.Number)
                 continue;
 
-            var key = (c.X, c.Y);
+            var key = (layer, c.X, c.Y);
             if (_droppedCells.Contains(key)) continue;
             _droppedCells.Add(key);
-            if (IsCellOccupied(c.X, c.Y)) continue;
-            if (HasGroundItemOnCell(c.X, c.Y)) continue;
+            if (CellOccupancy.IsOccupied(layer, c.X, c.Y)) continue;
+            if (CellOccupancy.HasGroundItem(layer, c.X, c.Y)) continue;
 
             // ── Trouver la LootTable du biome de cette case ──────────────
             var table = GetTableForBiome(c.Biome);
             if (table == null || !table.HasEntries) continue;
 
-            // Position monde : cave utilise son propre offset Y
-            Vector3 worldPos;
-            if (c.Biome == BiomeType.Cave && UndergroundGrid.Instance != null)
-                worldPos = UndergroundGrid.Instance.GridToWorld(c.X, c.Y);
-            else
-                worldPos = new Vector3(c.X * gm.CellStep, c.Y * gm.CellStep, 0f);
+            // Position monde : on la demande à la grille ACTIVE, qui applique son
+            // propre décalage (la grotte a son _worldOriginY). Avant la sous-étape
+            // 2d il y avait ici un cas particulier sur BiomeType.Cave et un calcul
+            // à la main pour tout le reste — deux façons de faire la même chose,
+            // dont une qui ignorait le décalage dès que le biome n était pas Cave.
+            Vector3 worldPos = gm.GridToWorld(c.X, c.Y);
 
             // Roll chaque entrée indépendamment — un seul drop par case
             bool dropped = false;
@@ -150,24 +152,29 @@ public class LootSystem : MonoBehaviour
         }
     }
 
-    // Cache des cases déjà droppées pour éviter les doublons (flood fill)
-    private HashSet<(int, int)> _droppedCells = new HashSet<(int, int)>();
+    // Cache des cases déjà servies, pour éviter les doublons du flood fill.
+    //
+    // Indexé PAR CALQUE (chantier ②, sous-étape 2d) : il ne l était pas, donc une
+    // case servie en surface interdisait tout butin sur la MÊME case en grotte ou
+    // en arène, pour le reste de la partie.
+    private HashSet<(GridLayer, int, int)> _droppedCells
+        = new HashSet<(GridLayer, int, int)>();
 
-    // Registres statiques — mis à jour par WorldObject et GroundItem eux-mêmes
-    // Évite FindObjectsOfType (scan toute la scène) appelé pour chaque case
-    private static readonly HashSet<(int, int)> _occupiedCells = new HashSet<(int, int)>();
-    private static readonly HashSet<(int, int)> _groundItemCells = new HashSet<(int, int)>();
-
-    // Appelé par WorldObject.Initialize()
-    public static void RegisterOccupied(int x, int y) => _occupiedCells.Add((x, y));
-    public static void UnregisterOccupied(int x, int y) => _occupiedCells.Remove((x, y));
-
-    // Appelé par GroundItem quand il est posé/ramassé
-    public static void RegisterGroundItem(int x, int y) => _groundItemCells.Add((x, y));
-    public static void UnregisterGroundItem(int x, int y) => _groundItemCells.Remove((x, y));
-
-    private bool IsCellOccupied(int x, int y) => _occupiedCells.Contains((x, y));
-    private bool HasGroundItemOnCell(int x, int y) => _groundItemCells.Contains((x, y));
+    // ─── Les registres d occupation ont DÉMÉNAGÉ ───────────────────────────────
+    //
+    // Ils vivaient ici, en statiques privés indexés (x, y) SANS calque :
+    //
+    //     private static readonly HashSet<(int, int)> _occupiedCells   = new();
+    //     private static readonly HashSet<(int, int)> _groundItemCells = new();
+    //
+    // Donc un arbre posé en (5,3) sur la surface marquait (5,3) occupé partout, et
+    // le butin refusait de tomber sur cette case en grotte comme en arène. Et un
+    // système de BUTIN n avait pas à être le propriétaire du registre d occupation
+    // du monde : le pathfinding, les spawners de secteurs et les PNJ posent la
+    // même question.
+    //
+    // Ils sont désormais dans World/CellOccupancy.cs, indexés (GridLayer, x, y)
+    // sur le patron de BattlefieldEffectRegistry. Chantier ②, sous-étape 2d.
 
     // -------------------------------------------------------------------------
     // Drop ennemi — appelé depuis CellView après révélation ennemi
@@ -283,6 +290,10 @@ public class LootSystem : MonoBehaviour
                                      BiomeType biome = BiomeType.Forest)
         => SpawnGroundItem(itemData, quantity, worldPos, biome, true);
 
+    /// <param name="biome">
+    /// Conservé pour les appelants, mais il ne décide PLUS du parentage ni de
+    /// l ordre d affichage — c est le calque actif qui le fait (voir ci-dessous).
+    /// </param>
     private void SpawnGroundItem(ItemData itemData, int quantity, Vector3 worldPos,
                                 BiomeType biome = BiomeType.Forest, bool isFixed = false)
     {
@@ -292,7 +303,29 @@ public class LootSystem : MonoBehaviour
         item.transform.position = worldPos + new Vector3(0f, 0f, -0.2f);
         item.transform.localScale = Vector3.one * 0.6f;
 
-        bool isCave = biome == BiomeType.Cave;
+        // ─── « Suis-je en grotte ? » se demande au CALQUE, pas au biome ──────────
+        //
+        // C était auparavant : bool isCave = biome == BiomeType.Cave;
+        //
+        // Or le biome est un paramètre OPTIONNEL de GiveItem, qui vaut
+        // BiomeType.Forest par défaut. Le dépôt par révélation de case le passe
+        // bien (GiveItem(..., c.Biome)), mais RollEnemyDrop — tout le butin des
+        // ennemis tués — appelle GiveItem(..., worldPos) SANS biome. Un objet
+        // lâché par un ennemi tué en grotte était donc traité comme un objet de
+        // surface, et n était pas parenté sous _undergroundContent.
+        //
+        // Conséquence observée : il devenait un objet RACINE de la scène MainGrid
+        // (celle qui reste active pendant qu on est en grotte). Il était visible au
+        // moment du dépôt, parce qu on l active explicitement juste après. Mais à
+        // la sortie puis au retour en grotte, SceneLoader.SetMainGridVisible(false)
+        // désactive TOUS les objets racines de MainGrid — donc l objet
+        // disparaissait, sans avoir été ramassé, et ne revenait jamais.
+        //
+        // Le calque actif est la bonne source : il est juste quel que soit le biome
+        // de la case et quel que soit le chemin de dépôt. Même leçon que le
+        // chantier ② — ne pas déduire la couche d une donnée qui n est pas la
+        // couche.
+        bool isCave = ActiveGrid.Layer == GridLayer.Underground;
 
         var sr = item.GetComponent<SpriteRenderer>();
         if (sr != null)

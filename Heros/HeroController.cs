@@ -56,7 +56,7 @@ public class HeroController : MonoBehaviour
     private SpriteRenderer _sr;
     private Vector2Int _gridPos;
     private Vector2Int _lastDir = Vector2Int.down;
-    private float _cellStep = 1.05f;
+    private float _cellStep = GridGeometry.CellStep;
     private int _runFrame = 0;
     /// <summary>True pendant MoveToAndAttack — supprime OnHeroActionComplete du deplacement.</summary>
     private bool _suppressActionComplete = false;
@@ -105,7 +105,7 @@ public class HeroController : MonoBehaviour
     public void ApproachCaveEntrance(int entranceGridX, int entranceGridY)
     {
         if (_state == null || !_state.CanMove) return;
-        var gm = GridManager.Instance;
+        var gm = ActiveGrid.Current;
         if (gm == null) return;
         var target = new Vector2Int(entranceGridX, entranceGridY);
         _state.CollectOnArrival = false;
@@ -146,7 +146,7 @@ public class HeroController : MonoBehaviour
         _sr = GetComponent<SpriteRenderer>();
         _mouse = Mouse.current;
         _cam = Camera.main ?? FindObjectOfType<Camera>();
-        _cellStep = GridManager.Instance?.CellStep ?? 1.05f;
+        _cellStep = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
         _state = HeroState.Instance ?? FindObjectOfType<HeroState>();
         _pf = HeroPathfinder.Instance ?? FindObjectOfType<HeroPathfinder>();
 
@@ -170,7 +170,7 @@ public class HeroController : MonoBehaviour
 
     private void OnGridGen(OnGridGenerated e)
     {
-        _cellStep = GridManager.Instance?.CellStep ?? _cellStep;
+        _cellStep = ActiveGrid.Current?.CellStep ?? _cellStep;
         if (_state != null && _state.HasAppeared)
             transform.position = GridToWorld(_gridPos);
     }
@@ -635,7 +635,27 @@ public class HeroController : MonoBehaviour
         // ACTUELLE (distToTarget calculé ci-dessous sans déplacement). Arc/javelot ne
         // passent jamais ici (bloqués au clic), mais on garde la garde explicite.
         bool rangedEquipped = HeroCombat.Instance != null && HeroCombat.Instance.IsRangedEquipped;
+
+        // Le cheat de voyage-révélation est désormais limité à la SURFACE.
+        //
+        // Pourquoi : sur la grille d aventure, cliquer loin fait traverser un
+        // terrain largement ouvert — c est pratique en développement. Dans une
+        // grotte, le décor est un labyrinthe : le héros partait faire le tour de
+        // tout le réseau révélé pour atteindre une case de lancement adjacente à
+        // la case cliquée. Le chemin était légal — UndergroundGrid.IsBlocked
+        // interdit bien les murs, les cases non révélées et les ennemis — mais le
+        // résultat était un énorme détour que personne ne voulait.
+        //
+        // Hors surface on retombe donc sur le comportement du JEU RÉEL : l épée ne
+        // révèle que ce qui est à portée de saut + adjacent depuis la position
+        // ACTUELLE, et une case trop lointaine est simplement inaccessible.
+        //
+        // Pour désactiver ce cheat PARTOUT, décoche « Cheat Sword Reveal Anywhere »
+        // sur GameModeConfig dans la scène Core.
+        bool onSurface = ActiveGrid.Layer == GridLayer.Surface;
+
         bool cheatTravel = !rangedEquipped
+                           && onSurface
                            && GameModeConfig.Instance != null
                            && GameModeConfig.Instance.CheatSwordRevealAnywhere;
 
