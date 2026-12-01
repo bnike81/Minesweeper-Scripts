@@ -34,7 +34,7 @@ public class IndoorTilemapGrid : MonoBehaviour, IGridContext
     [SerializeField] private Vector2Int _alignCorrection = Vector2Int.zero;
 
     // ── Données ───────────────────────────────────────────────────────────────
-    private float _cs;          // CellStep (= GridManager.CellStep)
+    private float _cs;          // CellStep (= GridGeometry.CellStep)
     private float _ox, _oy;    // offset monde appliqué par AlignToOutdoorDoor
     private BoundsInt _bounds;
     private Cell[,] _cells;
@@ -42,9 +42,12 @@ public class IndoorTilemapGrid : MonoBehaviour, IGridContext
     // ── IGridContext ──────────────────────────────────────────────────────────
     public int Width => _bounds.size.x;
     public int Height => _bounds.size.y;
+    // Métriques : lues dans GridGeometry (source de vérité du projet) et non plus
+    // sur la grille de surface. Un intérieur n a pas à dépendre de MainGrid pour
+    // connaître la taille de ses propres cases. Voir chantier ②, phase 2a.
     public float CellStep => _cs;
-    public float CellSpacing => GridManager.Instance?.CellSpacing ?? 0.05f;
-    public float CellSize => GridManager.Instance?.CellSize ?? 1f;
+    public float CellSpacing => GridGeometry.CellSpacing;
+    public float CellSize => GridGeometry.CellSize;
 
     public bool IsReady { get; private set; }
     public Vector2Int DoorTilePos { get; private set; }
@@ -136,7 +139,7 @@ public class IndoorTilemapGrid : MonoBehaviour, IGridContext
 
     public void AlignToOutdoorDoor(Vector2Int outdoorDoor)
     {
-        _cs = GridManager.Instance?.CellStep ?? 1.063f;
+        _cs = GridGeometry.CellStep;
 
         // S'assurer que la grille est construite (avec auto-détection porte)
         if (_cells == null) BuildGrid();
@@ -187,7 +190,7 @@ public class IndoorTilemapGrid : MonoBehaviour, IGridContext
             return;
         }
 
-        _cs = GridManager.Instance?.CellStep ?? 1.063f;
+        _cs = GridGeometry.CellStep;
 
         // Lire l'offset courant du Grid Unity
         var gridTf = _background.transform.parent;

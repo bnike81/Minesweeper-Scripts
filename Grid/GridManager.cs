@@ -31,11 +31,19 @@ public class GridManager : MonoBehaviour, IGridContext
     public GameObject CellPrefab => _cellPrefab;
     public BiomeDatabase BiomeDatabaseAsset => _biomeDatabase;
 
-    [Tooltip("Taille d'une cellule en unités Unity")]
-    [SerializeField] private float _cellSize = 1f;
+    // ─── Métriques de case ────────────────────────────────────────────────────
+    // La surface est la grille « maîtresse » : elle garde ses champs réglables.
+    // Les valeurs par défaut viennent de GridGeometry, qui est la source de
+    // vérité du projet (les autres grilles la lisent directement et ne lisent
+    // plus GridManager — voir chantier ②, phase 2a).
+    // SI TU CHANGES CES VALEURS ICI, change aussi les constantes de GridGeometry.
 
-    [Tooltip("Espacement entre les cellules")]
-    [SerializeField] private float _cellSpacing = 0f; // 0 = alignement pixel parfait
+    [Tooltip("Taille d'une cellule en unités Unity. Défaut = GridGeometry.CellSize.")]
+    [SerializeField] private float _cellSize = GridGeometry.CellSize;
+
+    [Tooltip("Espacement entre les cellules. Défaut = GridGeometry.CellSpacing " +
+             "(0.0625 = 1 px sur 16, soit un pas de 17 px pile).")]
+    [SerializeField] private float _cellSpacing = GridGeometry.CellSpacing;
 
     [Header("═══ Génération ═══")]
     [Tooltip("Pourcentage de dangers au niveau 1 (0.0 - 1.0)")]
@@ -81,7 +89,11 @@ public class GridManager : MonoBehaviour, IGridContext
     public int Height => _currentHeight;
     public int CurrentLevel => _currentLevel;
     public Cell[,] Grid => _grid;
-    public float CellStep => _cellSize + _cellSpacing;
+    // Passe par GridGeometry (arrondi au pixel) et non par une addition brute :
+    // GridToWorld utilise GridGeometry.CellToWorld, donc un CellStep calculé
+    // autrement divergerait du positionnement réel dès que l espacement n est
+    // pas un multiple exact de 1/16 (ex. 0.05 → addition 1.05, pixel 1.0625).
+    public float CellStep => GridGeometry.Step(_cellSize, _cellSpacing);
     public float CellSize => _cellSize;
     public float CellSpacing => _cellSpacing;
 
@@ -790,7 +802,7 @@ public class GridManager : MonoBehaviour, IGridContext
     private void OnDrawGizmos()
     {
         if (_grid == null) return;
-        float step = _cellSize + _cellSpacing;
+        float step = CellStep;
         Gizmos.color = new Color(0f, 1f, 0.5f, 0.1f);
         Gizmos.DrawWireCube(
             new Vector3(_currentWidth * step * 0.5f, _currentHeight * step * 0.5f, 0),

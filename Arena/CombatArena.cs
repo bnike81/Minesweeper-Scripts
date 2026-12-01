@@ -33,8 +33,10 @@ public class CombatArena : MonoBehaviour
     [Header("Grille")]
     [Min(3)] public int gridWidth = 10;
     [Min(3)] public int gridHeight = 10;
-    [Tooltip("Espacement entre centres des cases. Identique aux autres grilles.")]
-    public float cellStep = 1.05f;
+    [Tooltip("OBSOLÈTE — plus lu. Le pas des cases vient désormais de GridGeometry " +
+             "(1.0625), source de vérité partagée par toutes les grilles. Ce champ " +
+             "reste pour ne pas casser la scène ; il sera retiré plus tard.")]
+    public float cellStep = GridGeometry.CellStep;
     [Tooltip("Taille visuelle d une case. Si < cellStep, laisse un gap visible entre cases.")]
     public float cellVisualSize = 1.0f;
     [Tooltip("Couleur de fond des cases.")]
@@ -82,7 +84,7 @@ public class CombatArena : MonoBehaviour
 
     [Header("Visuels de biome (étape 3 — vraies vues forêt/plage)")]
     [Tooltip("Base de biomes (prefabs forêt/plage, sprites d arbres et de sol). " +
-             "Si vide, lue automatiquement depuis GridManager.BiomeDatabaseAsset.")]
+             "Si vide, lue automatiquement via BiomeDatabase.Instance.")]
     public BiomeDatabase biomeDatabase;
 
     [Header("Côte (étape 6 — habillage de l eau peinte)")]
@@ -399,32 +401,35 @@ public class CombatArena : MonoBehaviour
     // =========================================================================
 
     /// <summary>
-    /// Taille et espacement des cases, repris de la grille d aventure (GridManager)
-    /// pour que l arène soit calibrée EXACTEMENT comme l aventure : une case (x,y)
-    /// tombe au même endroit du monde dans les deux modes. Repli sur le champ local
-    /// cellStep si aucun GridManager n est présent (origine (0,0), sans espacement).
+    /// Taille et espacement des cases, lus dans GridGeometry — la source de vérité
+    /// du projet — pour que l arène soit calibrée EXACTEMENT comme l aventure :
+    /// une case (x,y) tombe au même endroit du monde dans les deux modes.
+    ///
+    /// Avant (chantier ②, phase 2a), on les reprenait de la grille d aventure
+    /// (GridManager), avec un repli sur le champ local cellStep (1.05) et un
+    /// espacement nul. Deux problèmes : l arène dépendait de l aventure pour se
+    /// calibrer, et dans un build d arène sans la scène MainGrid le repli donnait
+    /// un pas de 1.05 — soit 16.8 px, non alignable au pixel — au lieu du vrai
+    /// pas de 1.0625 (17 px). La grille d arène était donc décalée par rapport
+    /// aux objets posés au sol, qui utilisent GridGeometry.
     /// </summary>
     private void ResolveCellMetrics(out float cellSize, out float cellSpacing)
     {
-        var gm = GridManager.Instance;
-        if (gm != null && gm.CellStep > 0f)
-        {
-            cellSize = gm.CellSize;
-            cellSpacing = gm.CellSpacing;
-        }
-        else
-        {
-            cellSize = cellStep;   // repli : le pas local fait office de taille de case
-            cellSpacing = 0f;
-        }
+        cellSize = GridGeometry.CellSize;
+        cellSpacing = GridGeometry.CellSpacing;
     }
 
-    /// <summary>Base de biomes : champ local, sinon celle de GridManager.</summary>
+    /// <summary>
+    /// Base de biomes : champ local, sinon l accès central BiomeDatabase.Instance.
+    ///
+    /// Avant (chantier ②, phase 2a), on allait la chercher dans la grille de
+    /// SURFACE via GridManager.BiomeDatabaseAsset : l arène dépendait donc de la
+    /// grille d aventure pour ses propres visuels. Elle ne lui demande plus rien.
+    /// </summary>
     private BiomeDatabase ResolveBiomeDatabase()
     {
         if (biomeDatabase != null) return biomeDatabase;
-        var gm = GridManager.Instance;
-        return gm != null ? gm.BiomeDatabaseAsset : null;
+        return BiomeDatabase.Instance;
     }
 
     /// <summary>

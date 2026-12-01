@@ -428,9 +428,14 @@ public class CaveManager : MonoBehaviour
         EventBus.Unsubscribe<OnZoneTransitionComplete>(OnReturnToSurface);
         if (e.Zone != SceneLoader.ZoneScene.MainGrid) return;
 
-        // Retour direct à la position surface du portail utilisé
-        float cs = GridManager.Instance?.CellStep ?? 1.063f;
-        var world = new Vector3(_activeLink.surfaceX * cs, _activeLink.surfaceY * cs, 0f);
+        // Retour direct à la position surface du portail utilisé.
+        // On veut bien une position de SURFACE ici : on demande donc sa conversion
+        // à la grille de surface elle-même, au lieu de recalculer à la main avec un
+        // pas codé en dur (chantier ②, phase 2a). Si elle est absente, on retombe
+        // sur la formule canonique du projet, qui est la même.
+        var world = GridManager.Instance != null
+            ? GridManager.Instance.GridToWorld(_activeLink.surfaceX, _activeLink.surfaceY)
+            : GridGeometry.CellToWorld(_activeLink.surfaceX, _activeLink.surfaceY);
         HeroController.Instance?.TeleportToCave(
             _activeLink.surfaceX, _activeLink.surfaceY, world);
 

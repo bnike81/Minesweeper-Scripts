@@ -78,7 +78,11 @@ public class HighGrid : MonoBehaviour
             else if (lastRight >= 0) _globalRightAtY[cy] = lastRight;
         }
 
-        // Créer les cellules UNIQUEMENT sur le plateau intérieur
+        // Créer les cellules UNIQUEMENT sur le plateau intérieur.
+        // NOTE : la lecture de la grille de SURFACE est VOULUE ici — le plateau
+        // (Grid +1) est défini par le masque IsMountainPlateau posé sur les cases
+        // de la surface. Ce n est pas un couplage à retirer, contrairement aux
+        // métriques de case (voir CellStep plus bas, chantier ②, phase 2a).
         var gm = GridManager.Instance;
         for (int cy = _minY; cy <= _maxY; cy++)
         {
@@ -155,12 +159,9 @@ public class HighGrid : MonoBehaviour
 
     public Dictionary<(int, int), Cell> GetAllCells() => _cells;
 
-    public float CellStep
-    {
-        get
-        {
-            if (GridManager.Instance != null) return GridManager.Instance.CellStep;
-            return 1.063f;
-        }
-    }
+    /// <summary>
+    /// Pas de case, lu dans GridGeometry (source de vérité du projet) et non plus
+    /// sur la grille de surface avec un repli codé en dur. Voir chantier ②, 2a.
+    /// </summary>
+    public float CellStep => GridGeometry.CellStep;
 }

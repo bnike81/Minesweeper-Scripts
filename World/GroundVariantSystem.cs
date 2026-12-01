@@ -149,20 +149,21 @@ public class GroundVariantSystem : MonoBehaviour
     /// En arène (mode stage), c est l ArenaGrid — sinon les distances aux cases
     /// cachées seraient calculées sur la grille d aventure et les variantes qui
     /// dépendent de la distance (prairie fleurie en forêt, sable graminé en plage)
-    /// ne sortiraient jamais. En aventure, ArenaGrid.Instance est null : on garde
-    /// GridManager, comportement inchangé.
+    /// ne sortiraient jamais.
+    ///
+    /// Chantier ②, phase 2a : on passe par ActiveGrid.Current au lieu d un
+    /// aiguillage écrit à la main (ArenaGrid sinon GridManager), et par
+    /// IGridContext au lieu du tableau brut Cell[,] de la grille de surface.
+    /// ActiveGrid fait déjà la priorité arène → intérieur → grotte → surface,
+    /// donc ce système n a plus à connaître les grilles concrètes.
     /// </summary>
-    private bool ResolveGrid(out Cell[,] grid, out int w, out int h)
+    private bool ResolveGrid(out IGridContext grid, out int w, out int h)
     {
-        var ag = ArenaGrid.Instance;
-        if (ag != null && ag.IsBuilt)
-        {
-            var g = ag.GetGrid();
-            if (g != null) { grid = g; w = ag.Width; h = ag.Height; return true; }
-        }
-        var gm = GridManager.Instance;
-        if (gm != null && gm.Grid != null) { grid = gm.Grid; w = gm.Width; h = gm.Height; return true; }
-        grid = null; w = 0; h = 0; return false;
+        grid = ActiveGrid.Current;
+        if (grid == null) { w = 0; h = 0; return false; }
+        w = grid.Width;
+        h = grid.Height;
+        return w > 0 && h > 0;
     }
 
     // ── API FORÊT ─────────────────────────────────────────────────────────────
@@ -349,7 +350,7 @@ public class GroundVariantSystem : MonoBehaviour
 
     // ── HELPERS ───────────────────────────────────────────────────────────────
 
-    private int DistToHiddenForest(Cell[,] grid, int x, int y, int w, int h)
+    private int DistToHiddenForest(IGridContext grid, int x, int y, int w, int h)
     {
         for (int d = 1; d <= 6; d++)
             for (int dx = -d; dx <= d; dx++)
@@ -358,14 +359,16 @@ public class GroundVariantSystem : MonoBehaviour
                     if (Mathf.Abs(dx) != d && Mathf.Abs(dy) != d) continue;
                     int nx = x + dx, ny = y + dy;
                     if (!MinesweeperLogic.IsInBounds(nx, ny, w, h)) continue;
-                    if (!grid[nx, ny].IsRevealed && grid[nx, ny].Biome == BiomeType.Forest)
+                    var c = grid.GetCell(nx, ny);
+                    if (c == null) continue;
+                    if (!c.IsRevealed && c.Biome == BiomeType.Forest)
                         return d;
                 }
         return 99;
     }
 
     /// <summary>Distance à la case plage cachée la plus proche (palmier).</summary>
-    private int DistToHiddenBeach(Cell[,] grid, int x, int y, int w, int h)
+    private int DistToHiddenBeach(IGridContext grid, int x, int y, int w, int h)
     {
         for (int d = 1; d <= 8; d++) // rayon plus grand que forêt
             for (int dx = -d; dx <= d; dx++)
@@ -374,7 +377,9 @@ public class GroundVariantSystem : MonoBehaviour
                     if (Mathf.Abs(dx) != d && Mathf.Abs(dy) != d) continue;
                     int nx = x + dx, ny = y + dy;
                     if (!MinesweeperLogic.IsInBounds(nx, ny, w, h)) continue;
-                    if (!grid[nx, ny].IsRevealed && grid[nx, ny].Biome == BiomeType.Beach)
+                    var c = grid.GetCell(nx, ny);
+                    if (c == null) continue;
+                    if (!c.IsRevealed && c.Biome == BiomeType.Beach)
                         return d;
                 }
         return 99;

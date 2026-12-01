@@ -46,9 +46,12 @@ public class UndergroundGrid : MonoBehaviour, IGridContext
 
     public int Width => _width;
     public int Height => _height;
+    // Métriques : lues dans GridGeometry (source de vérité du projet) et non
+    // plus sur la grille de surface. Une grotte n a pas à dépendre de MainGrid
+    // pour connaître la taille de ses propres cases. Voir chantier ②, phase 2a.
     public float CellStep => _cellStep;
-    public float CellSpacing => GridManager.Instance?.CellSpacing ?? 0.05f;
-    public float CellSize => GridManager.Instance?.CellSize ?? 1f;
+    public float CellSpacing => GridGeometry.CellSpacing;
+    public float CellSize => GridGeometry.CellSize;
 
     public Cell GetCell(int x, int y) => IsInBounds(x, y) ? _grid[x, y] : null;
 
@@ -108,7 +111,7 @@ public class UndergroundGrid : MonoBehaviour, IGridContext
 
     public Vector2Int WorldToGrid(Vector3 worldPos)
     {
-        float step = _cellStep > 0f ? _cellStep : 1.063f;
+        float step = _cellStep > 0f ? _cellStep : GridGeometry.CellStep;
         return new Vector2Int(
             Mathf.RoundToInt(worldPos.x / step),
             Mathf.RoundToInt((worldPos.y - _worldOriginY) / step));
@@ -125,7 +128,7 @@ public class UndergroundGrid : MonoBehaviour, IGridContext
     {
         if (Instance != null && Instance != this) { Destroy(gameObject); return; }
         Instance = this;
-        _cellStep = GridManager.Instance?.CellStep ?? 1.063f;
+        _cellStep = GridGeometry.CellStep;
     }
 
     // =========================================================================
@@ -137,7 +140,7 @@ public class UndergroundGrid : MonoBehaviour, IGridContext
 
     public void GenerateFromLayout(CaveLayout layout, int entryPortalY, int yOffset = 0)
     {
-        _cellStep = GridManager.Instance?.CellStep ?? 1.063f;
+        _cellStep = GridGeometry.CellStep;
         _width = layout.Width;
         _height = layout.Height;
         _grid = new Cell[_width, _height];

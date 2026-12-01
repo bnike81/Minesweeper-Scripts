@@ -85,7 +85,9 @@ public class CaveGenerator : MonoBehaviour
     private void OnDrawGizmosSelected()
     {
         if (Layout == null || !_showGizmos) return;
-        float cs = GridManager.Instance?.CellStep ?? 1.063f;
+        // Gizmos de la GROTTE : on prend le pas de la grille souterraine, sinon le
+        // pas canonique du projet — plus celui de la surface (chantier ②, phase 2a).
+        float cs = _undergroundGrid != null ? _undergroundGrid.CellStep : GridGeometry.CellStep;
         float oy = _undergroundGrid != null ? _undergroundGrid.GridToWorld(0, 0).y : 0f;
 
         for (int x = 0; x < Layout.Width; x++)
