@@ -145,11 +145,14 @@ public class UndergroundCellView : MonoBehaviour, IPointerClickHandler
         _bgRenderer.sprite = ground ?? _spriteSet?.floor;
 
         // Contenu de la case
-        int contentInt = (int)_cell.Content;
-        bool isEnemy = contentInt >= 10 && contentInt < 20;
-        bool isBoss = _cell.Content == CellContent.Enemy_Boss;
+        //
+        // Chantier ④ 4a : etait « contentInt >= 10 && contentInt < 20 » recopie en
+        // ligne, plus un test de boss separe parce que Enemy_Boss = 99 sort de la
+        // plage. Une seule definition maintenant, qui inclut le boss — d'ou la
+        // disparition du « || isBoss ».
+        bool isEnemy = CellContentRules.IsEnemy(_cell.Content);
 
-        if ((isEnemy || isBoss) && !_enemySpawned)
+        if (isEnemy && !_enemySpawned)
         {
             SpawnEnemyInstance(_cell.Content);
         }
@@ -158,7 +161,7 @@ public class UndergroundCellView : MonoBehaviour, IPointerClickHandler
             _enemyInstance = null; // ennemi battu — ne pas respawn
         }
 
-        if (_cell.AdjacentDangerCount > 0 && !isEnemy && !isBoss)
+        if (_cell.AdjacentDangerCount > 0 && !isEnemy)
             ShowNumber(_cell.AdjacentDangerCount);
     }
 

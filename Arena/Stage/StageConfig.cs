@@ -169,12 +169,15 @@ public class StageConfig : ScriptableObject
     // Statistiques (pour la validation et les logs)
     // =========================================================================
 
-    /// <summary>Classeur generique d un CellContent — utilise par ArenaGrid/CombatArena.</summary>
-    public static bool IsEnemyContent(CellContent c)
-    {
-        int v = (int)c;
-        return (v >= 10 && v < 20) || c == CellContent.Enemy_Boss;
-    }
+    /// <summary>
+    /// Classeur generique d un CellContent — utilise par ArenaGrid/CombatArena.
+    ///
+    /// Chantier ④ 4a : simple renvoi vers la definition unique. Cette methode etait
+    /// la SEULE des quatre a repondre correctement (plage + boss) ; elle est
+    /// conservee pour que ses appelants ne changent pas, mais elle ne porte plus la
+    /// regle — les trois autres copies ont ete alignees sur elle.
+    /// </summary>
+    public static bool IsEnemyContent(CellContent c) => CellContentRules.IsEnemy(c);
 
     public void CountTerrain(out int hidden, out int obstacles, out int revealedGround)
     {

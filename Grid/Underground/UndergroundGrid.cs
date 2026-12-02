@@ -110,8 +110,13 @@ public class UndergroundGrid : MonoBehaviour, IGridContext
         var toCell = GetCell(toX, toY);
         if (fromCell == null || toCell == null) return;
 
+        // L identifiant voyage avec le contenu (chantier ④ 4d). Content AVANT
+        // EnemyId : affecter Content efface EnemyId si ce n est pas un ennemi.
+        string movedId = fromCell.EnemyId;
         toCell.Content = fromCell.Content;
-        fromCell.Content = CellContent.Empty;
+        toCell.EnemyId = movedId;
+
+        fromCell.Content = CellContent.Empty;   // efface aussi fromCell.EnemyId
 
         MinesweeperLogic.ComputeAllAdjacencies(_grid, _width, _height);
         UndergroundCellView.RefreshFloorNumbers();

@@ -75,7 +75,14 @@ public class CellView : MonoBehaviour, IPointerClickHandler, ICellView
     [SerializeField] private Sprite _number8Sprite;
 
     // ─── Sprites Ennemis ──────────────────────────────────────────────────────
-    [Header("═══ Sprites — Ennemis ═══")]
+    [Header("═══ Sprites — Ennemis (REPLI, chantier ④ 4c) ═══")]
+    [Tooltip("REPLI SEULEMENT depuis le chantier ④ 4c. L icone de case vient " +
+             "maintenant d EnemyData.gridIcon, qui fait autorite ; ces champs ne " +
+             "servent plus que si gridIcon est vide pour cet ennemi, et la console " +
+             "le signale alors une fois.\n\n" +
+             "Ils ne couvrent que 6 des 11 ennemis — Crabe, Araignee, Chauve-souris " +
+             "et les deux Gobelins n ont jamais eu d icone de case ici. Renseigne " +
+             "leur gridIcon dans EnemyDatabase plutot que d ajouter un champ ici.")]
     [SerializeField] private Sprite _wolfSprite;
     [SerializeField] private Sprite _bearSprite;
     [SerializeField] private Sprite _mercenarySprite;
@@ -210,6 +217,26 @@ public class CellView : MonoBehaviour, IPointerClickHandler, ICellView
     {
         HideTreeLayer();
 
+        // ─── ENNEMIS : traites AVANT le switch (chantier ④ 4a) ────────────────
+        //
+        // C'etait une liste de 7 « case » dans le switch ci-dessous, qui ne
+        // mentionnait que Loup, Ours, Mercenaire, Bandit, Archer, Crabe et Boss.
+        // Araignee, Chauve-souris, Gobelin Lance et Gobelin Masse n'y etaient PAS :
+        // sur la surface, ces quatre-la tombaient dans le « default » — pas de
+        // sprite, pas d'EnemyInstance. Latent aujourd'hui (seul UndergroundGrid les
+        // place, et la grotte a sa propre vue), mais c'est exactement le genre
+        // d'oubli qu'une liste recopiee produit.
+        //
+        // La question se pose maintenant a la definition unique, donc les onze
+        // valeurs sont couvertes et un ennemi ajoute plus tard l'est aussi.
+        if (CellContentRules.IsEnemy(_cell.Content))
+        {
+            SetBg(_groundRevealedSprite); HideNumber();
+            SetIcon(GetEnemySprite(_cell.Content));
+            SpawnEnemyInstance(_cell.Content);
+            return;
+        }
+
         switch (_cell.Content)
         {
             case CellContent.Empty:
@@ -221,18 +248,6 @@ public class CellView : MonoBehaviour, IPointerClickHandler, ICellView
                 SetBg(GetGroundSprite());
                 HideIcon();
                 ShowNumberSprite(_cell.AdjacentDangerCount);
-                break;
-
-            case CellContent.Enemy_Wolf:
-            case CellContent.Enemy_Bear:
-            case CellContent.Enemy_Mercenary:
-            case CellContent.Enemy_BanditSword:
-            case CellContent.Enemy_BanditArcher:
-            case CellContent.Enemy_Crab:
-            case CellContent.Enemy_Boss:
-                SetBg(_groundRevealedSprite); HideNumber();
-                SetIcon(GetEnemySprite(_cell.Content));
-                SpawnEnemyInstance(_cell.Content);
                 break;
 
             case CellContent.Treasure_Campfire:
@@ -386,16 +401,57 @@ public class CellView : MonoBehaviour, IPointerClickHandler, ICellView
         _ => null
     };
 
-    private Sprite GetEnemySprite(CellContent c) => c switch
+    // =========================================================================
+    // Icone de case d un ennemi — vient des DONNEES (chantier ④ 4c)
+    // =========================================================================
+    //
+    // ─── CE QUI A CHANGE ───
+    //
+    // EnemyData.gridIcon existait DEJA, avec pour description exacte « sprite
+    // affiche sur la case avant que l ennemi apparaisse ». Il n etait lu par
+    // PERSONNE : seul AssetPreLoader le prechargeait. Pendant ce temps, les six
+    // champs serialises ci-dessous disaient la meme chose.
+    //
+    // L asset fait maintenant autorite ; ces six champs ne servent plus que de repli
+    // quand gridIcon est vide.
+    //
+    // ─── CE QUE LE DOUBLON COUTAIT ───
+    //
+    // La table ne couvrait que six ennemis sur onze : le Crabe, l Araignee, la
+    // Chauve-souris et les deux Gobelins n avaient AUCUNE icone de case en surface.
+    // Le Crabe figurait meme dans la liste des « case » traites comme ennemis, sans
+    // avoir de sprite ici — donc une case de crabe revelee en surface n affichait
+    // rien. Il suffit maintenant de renseigner leur gridIcon, sans ligne de code.
+    //
+    // ─── POURQUOI GARDER LE REPLI ───
+    //
+    // Si un gridIcon n est pas renseigne, supprimer ces champs ferait disparaitre
+    // l icone de cet ennemi. Le repli evite ca, et EnemyStats le signale en console
+    // une fois par ennemi pour que tu saches quoi completer.
+    private Sprite GetEnemySprite(CellContent c)
     {
-        CellContent.Enemy_Wolf => _wolfSprite,
-        CellContent.Enemy_Bear => _bearSprite,
-        CellContent.Enemy_Mercenary => _mercenarySprite,
-        CellContent.Enemy_BanditSword => _banditSprite,
-        CellContent.Enemy_BanditArcher => _archerSprite,
-        CellContent.Enemy_Boss => _bossSprite,
-        _ => null
-    };
+        // 1) L asset d abord.
+        var fromData = EnemyStats.GridIcon(c);
+        if (fromData != null) return fromData;
+
+        // 2) Repli : les six sprites historiques de cette vue.
+        var legacy = c switch
+        {
+            CellContent.Enemy_Wolf => _wolfSprite,
+            CellContent.Enemy_Bear => _bearSprite,
+            CellContent.Enemy_Mercenary => _mercenarySprite,
+            CellContent.Enemy_BanditSword => _banditSprite,
+            CellContent.Enemy_BanditArcher => _archerSprite,
+            CellContent.Enemy_Boss => _bossSprite,
+            _ => null
+        };
+
+        // Ne prevenir que si on a vraiment servi un repli : inutile de signaler un
+        // ennemi qui n a ni l un ni l autre, le vide se voit a l ecran.
+        if (legacy != null) EnemyStats.WarnMissingGridIcon(c);
+
+        return legacy;
+    }
 
     private Sprite GetTreasureSprite(CellContent c) => c switch
     {

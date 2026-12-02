@@ -10,8 +10,23 @@
 /// 
 /// AJOUTER UN ENNEMI :
 ///   - Creer son prefab (SpriteRenderer + EnemyInstance configure)
-///   - Ajouter une entree ici avec le prefab
+///   - Ajouter une entree ici avec le prefab ET un identifiant texte (« enemy.xxx »)
 ///   - Zero code supplementaire
+///
+/// ─── CHANTIER ④ 4a : L IDENTIFIANT TEXTE ───
+///
+/// Chaque EnemyData porte maintenant un champ « id ». C est la cle d avenir, parce
+/// que la plage d enum CellContent.Enemy_* (10 a 19) est PLEINE — 20 est deja
+/// Treasure_Chest. Un 11e ennemi ne peut donc plus avoir de valeur propre sans
+/// renumeroter les tresors et casser tout ce qui est deja serialise.
+///
+/// Get(CellContent) reste pour les onze ennemis existants ; Get(string) est la voie
+/// pour les suivants.
+///
+/// Au chargement, la base se VALIDE et ecrit en console ce qu elle couvre vraiment :
+/// ennemis sans entree, identifiants manquants ou dupliques. C est le livrable
+/// visible de cette sous-etape, et le prerequis de la 4b, qui supprimera les tables
+/// de repli d EnemyInstance — ces replis masquent aujourd hui une base incomplete.
 /// </summary>
 [CreateAssetMenu(fileName = "EnemyDatabase",
     menuName = "MinesweeperRPG/Enemy Database")]
@@ -47,7 +62,12 @@ public class EnemyDatabase : ScriptableObject
     public Color investigationStartledColor = new Color(1f, 0.2f, 0.2f);
 
     // Appele automatiquement quand l asset est charge
-    private void OnEnable() => Instance = this;
+    private void OnEnable()
+    {
+        Instance = this;
+        BuildIdIndex();
+        Validate();
+    }
 
     public EnemyData Get(CellContent type)
     {
@@ -57,8 +77,112 @@ public class EnemyDatabase : ScriptableObject
         return null;
     }
 
+    // =========================================================================
+    // Acces par IDENTIFIANT TEXTE (chantier ④ 4a)
+    // =========================================================================
+
+    private System.Collections.Generic.Dictionary<string, EnemyData> _byId;
+
+    private void BuildIdIndex()
+    {
+        _byId = new System.Collections.Generic.Dictionary<string, EnemyData>();
+        if (_enemies == null) return;
+        foreach (var e in _enemies)
+        {
+            if (e == null || string.IsNullOrWhiteSpace(e.id)) continue;
+            if (!_byId.ContainsKey(e.id)) _byId[e.id] = e;
+        }
+    }
+
+    /// <summary>
+    /// Ennemi par son identifiant texte (« enemy.loup »), ou null.
+    ///
+    /// C'est la voie d'avenir : un ennemi ajoute apres le chantier ④ n'aura pas de
+    /// valeur d'enum propre — la plage 10..19 est pleine — et ne sera donc joignable
+    /// que par ici. Get(CellContent) reste pour les onze ennemis existants et pour
+    /// les stages deja enregistres.
+    /// </summary>
+    public EnemyData Get(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return null;
+        if (_byId == null) BuildIdIndex();
+        return _byId.TryGetValue(id, out var e) ? e : null;
+    }
+
     // Exposer tous les ennemis pour préchargement dans AssetPreloader
     public EnemyData[] All => _enemies;
+
+    // =========================================================================
+    // Validation — dit en console ce que la base couvre vraiment
+    // =========================================================================
+    //
+    // POURQUOI MAINTENANT. La 4b va supprimer les quatre tables de repli
+    // d'EnemyInstance (PV, degats, XP, nom) et les branches ennemis de
+    // Cell.XPValue / Cell.DamageOnReveal. Ces replis masquent aujourd hui une base
+    // incomplete : un ennemi absent recoit silencieusement des valeurs par defaut
+    // au lieu de signaler le probleme. Et ils ne s'accordent meme pas entre eux —
+    // la table des PV ignore Araignee/Chauve-souris/Gobelins, celle des degats
+    // ignore Loup/Mercenaire/Bandits.
+    //
+    // Avant de retirer ces filets, il faut SAVOIR ce qui manque. Cette validation
+    // est donc le livrable visible de la 4a : elle te le dit, une fois, au
+    // chargement de l'asset.
+    //
+    // Elle reste en place ensuite : elle protege chaque ajout d'ennemi.
+
+    private void Validate()
+    {
+        if (_enemies == null || _enemies.Length == 0)
+        {
+            Debug.LogWarning("[EnemyDatabase] Aucune entree. Tous les ennemis " +
+                             "tomberont sur les valeurs de repli.");
+            return;
+        }
+
+        var seenIds = new System.Collections.Generic.HashSet<string>();
+        var seenTypes = new System.Collections.Generic.HashSet<CellContent>();
+        int sansId = 0;
+
+        foreach (var e in _enemies)
+        {
+            if (e == null) continue;
+
+            if (string.IsNullOrWhiteSpace(e.id))
+            {
+                sansId++;
+                Debug.LogWarning($"[EnemyDatabase] '{e.displayName}' ({e.enemyType}) n'a pas " +
+                                 $"d'identifiant. Renseigne le champ « Id » (ex. « enemy.loup ») : " +
+                                 $"c'est lui qui servira de cle une fois la plage d'enum pleine.");
+            }
+            else if (!seenIds.Add(e.id))
+            {
+                Debug.LogError($"[EnemyDatabase] Identifiant DUPLIQUE : « {e.id} ». " +
+                               $"Seule la premiere entree sera jointe par Get(string).");
+            }
+
+            if (!seenTypes.Add(e.enemyType))
+                Debug.LogError($"[EnemyDatabase] Valeur d'enum DUPLIQUEE : {e.enemyType}. " +
+                               $"Get(CellContent) renverra la premiere entree.");
+        }
+
+        // Quels ennemis du jeu n'ont AUCUNE entree ?
+        var manquants = new System.Collections.Generic.List<string>();
+        foreach (CellContent c in System.Enum.GetValues(typeof(CellContent)))
+        {
+            if (!CellContentRules.IsEnemy(c)) continue;
+            if (!seenTypes.Contains(c)) manquants.Add(c.ToString());
+        }
+
+        if (manquants.Count > 0)
+            Debug.LogWarning($"[EnemyDatabase] {manquants.Count} ennemi(s) sans entree : " +
+                             $"{string.Join(", ", manquants)}. Ils utilisent les valeurs de repli " +
+                             $"d'EnemyInstance, qui sont partielles et incoherentes entre elles. " +
+                             $"A completer avant la sous-etape 4b, qui retire ces replis.");
+
+        if (manquants.Count == 0 && sansId == 0)
+            Debug.Log($"[EnemyDatabase] {seenTypes.Count} ennemis, tous avec entree et " +
+                      $"identifiant. La 4b peut retirer les replis sans risque.");
+    }
 }
 
 // ─── Type de comportement general ────────────────────────────────────────────
@@ -78,8 +202,32 @@ public enum EnemyBehaviorType
 public class EnemyData
 {
     [Header("Identite")]
+    [Tooltip("IDENTIFIANT TEXTE stable, en minuscules : « enemy.loup », « enemy.ours ». " +
+             "C est la cle d avenir.\n\n" +
+             "POURQUOI PAS L ENUM. Les valeurs CellContent.Enemy_* occupent 10 a 19, et 20 est " +
+             "deja Treasure_Chest : la plage est PLEINE. Un 11e ennemi obligerait a renumeroter " +
+             "les tresors, donc a casser toutes les valeurs deja serialisees dans les assets et " +
+             "les stages. Un identifiant texte ne se decale jamais, survit a un reordonnancement, " +
+             "et pourra etre sauvegarde tel quel au chantier ⑥.\n\n" +
+             "Laisse vide, l ennemi reste joignable par son enum mais pas par Get(string), et la " +
+             "console le signale au chargement.")]
+    public string id = "";
+
+    [Tooltip("Valeur d enum historique. Conservee pour les onze ennemis existants et pour les " +
+             "stages deja enregistres. Les ennemis AJOUTES ensuite n en ont pas besoin : ils " +
+             "s identifient par le champ Id ci-dessus.")]
     public CellContent enemyType;
+
     public string displayName = "Ennemi";
+
+    [Tooltip("Cet ennemi est-il un BOSS ? Occupe plusieurs cases et publie OnBossRevealed.\n\n" +
+             "POSE DES MAINTENANT, PAS ENCORE LU. Aujourd hui « est-ce un boss » se demande a la " +
+             "valeur d enum, et Enemy_Boss est UNE SEULE valeur pour TOUS les boss : elle ne peut " +
+             "donc pas les distinguer. Des que deux boss auront des comportements propres — " +
+             "deposables, effets, statuts — c est ce drapeau plus l identifiant texte qui les " +
+             "separeront (« enemy.ours_ancien », « enemy.roi_gobelin »), sans nouvelle valeur " +
+             "d enum. Branche en sous-etape 4c.")]
+    public bool isBoss = false;
 
     [Header("Prefab")]
     [Tooltip("GO avec SpriteRenderer + EnemyInstance + Collider")]
@@ -88,15 +236,54 @@ public class EnemyData
     [Header("Stats de base")]
     public int maxHP = 3;
 
-    [Tooltip("Degats LEGACY en COEURS entiers. Utilise seulement si attackDamageHearts = 0.")]
+    [Tooltip("Degats en COEURS entiers.\n\n" +
+             "ATTENTION — CE CHAMP EST LU PAR LE TIR. La melee utilise " +
+             "attackDamageHearts quand il est non nul, mais le TIR " +
+             "(ProjectileLauncher) lit toujours celui-ci et ignore l autre, parce " +
+             "qu il publie des COEURS. Un ennemi a distance regle avec " +
+             "attackDamageHearts = 1,5 et attackDmg laisse a 1 frappe donc pour " +
+             "1,5 coeur en melee mais pour 1 COEUR au javelot.\n\n" +
+             "Pour un ennemi a distance, c est CE champ qui compte. " +
+             "Unifier les deux changerait les degats a distance : decision de jeu, " +
+             "volontairement pas prise par le chantier ④.")]
     public int attackDmg = 1;
 
-    [Tooltip("Degats en COEURS avec demi-coeur (pas de 0.5). 0 = utiliser attackDmg (legacy). " +
-             "Ex : 0.5 = demi-coeur (chauve-souris rapide), 1 = un coeur, 1.5 = un coeur et demi, " +
-             "2 = deux coeurs. Converti en demi-coeurs : round(valeur x 2).")]
+    [Tooltip("Degats de MELEE en COEURS, demi-coeurs autorises. 0 = utiliser attackDmg. " +
+             "Ex : 0.5 = demi-coeur (chauve-souris rapide), 1 = un coeur, 1.5 = un coeur et demi. " +
+             "Converti en demi-coeurs : round(valeur x 2). Non lu par le tir, voir ci-dessus.")]
     public float attackDamageHearts = 0f;
 
+    [Tooltip("XP gagnee en TUANT cet ennemi.")]
     public int xpReward = 10;
+
+    [Header("Decouverte (chantier ④ 4b)")]
+    [Tooltip("COCHER pour que les deux champs ci-dessous remplacent les valeurs par defaut " +
+             "d EnemyDefaults.\n\n" +
+             "POURQUOI UN INTERRUPTEUR ET PAS UNE VALEUR SENTINELLE. Les assets EnemyDatabase " +
+             "existants ont ete enregistres AVANT que ces champs n existent : leur fichier ne " +
+             "les contient pas. Un booleen absent se relit toujours a « faux », donc a « ne pas " +
+             "remplacer » — quelle que soit la facon dont Unity traite les champs ajoutes. Avec " +
+             "une sentinelle du genre -1, un champ relu a 0 aurait voulu dire « zero XP » et " +
+             "chaque ennemi aurait perdu son XP de decouverte en silence.\n\n" +
+             "Decoche, cet ennemi garde exactement les valeurs qu il a aujourd hui.")]
+    public bool overrideDiscovery = false;
+
+    [Tooltip("XP gagnee en REVELANT la case de cet ennemi. Lu seulement si l interrupteur " +
+             "ci-dessus est coche.\n\n" +
+             "Distincte de xpReward, et c est voulu : dans ce jeu l experience se recupere par " +
+             "la DECOUVERTE, donc reveler et vaincre ne valent pas la meme chose.\n\n" +
+             "Etait code en dur dans Cell.XPValue, sans aucun moyen de le regler — et les quatre " +
+             "ennemis de grotte (Araignee, Chauve-souris, Gobelins) n y figuraient meme pas, donc " +
+             "ils donnent 0 XP de decouverte.")]
+    public int xpOnReveal = 0;
+
+    [Tooltip("Degats subis par le heros a la REVELATION de cette case, en COEURS. Lu seulement " +
+             "si l interrupteur ci-dessus est coche.\n\n" +
+             "Etait code en dur dans Cell.DamageOnReveal. Les quatre ennemis de grotte n y " +
+             "figuraient pas non plus : ils infligent 0 degat a la revelation alors qu ils " +
+             "frappent le plus fort du jeu (4, 3, 6 et 8 coeurs), la ou un loup a 1 coeur en " +
+             "infligeait 1.")]
+    public int damageOnReveal = 0;
 
     [Header("Taille")]
     [Tooltip("Nombre de cases occupees : 1 (normal), 2 (large), 4 (boss)")]

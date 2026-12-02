@@ -58,6 +58,12 @@ public class EnemyInstance : MonoBehaviour,
     // =========================================================================
 
     private CellContent _enemyType;
+
+    /// <summary>
+    /// Identifiant texte de cet ennemi, ou null (chantier ④ 4d). Vide pour les onze
+    /// ennemis historiques, qui se designent par leur valeur d enum.
+    /// </summary>
+    private string _enemyId;
     private int _gridX, _gridY;
     // HP en DEMI-CŒURS (1 cœur = 2 demis), comme le héros. Permet aux flèches/javelots
     // (et au futur) d infliger 0.5. Le mêlée convertit ses cœurs en demis (×2).
@@ -80,6 +86,16 @@ public class EnemyInstance : MonoBehaviour,
     public bool IsAnimating { get => _isAnimating; set => _isAnimating = value; }
     public bool IsAttacking => _isAttacking;
     public CellContent EnemyType => _enemyType;
+
+    /// <summary>Identifiant texte, ou null. Voir EnemyRef.</summary>
+    public string EnemyId => _enemyId;
+
+    /// <summary>
+    /// Designation complete de cet ennemi : identifiant s il en a un, valeur d enum
+    /// sinon. A passer a EnemyStats, jamais _enemyType seul — sinon un ennemi defini
+    /// par identifiant perdrait ses statistiques.
+    /// </summary>
+    public EnemyRef Enemy => new EnemyRef(_enemyType, _enemyId);
     public int GridX => _gridX;
     public int GridY => _gridY;
     public Vector3 OriginalPos => _originalPos;
@@ -269,12 +285,19 @@ public class EnemyInstance : MonoBehaviour,
         _nameLabel.gameObject.SetActive(false);
     }
 
-    public void Initialize(CellContent enemyType, int gridX = -1, int gridY = -1)
+    /// <summary>
+    /// Prepare cet ennemi. Le parametre est un EnemyRef, mais la conversion
+    /// implicite depuis CellContent fait que les appels existants
+    /// — Initialize(_cell.Content, x, y) — compilent et se comportent a l identique.
+    /// La sous-etape 4e les fera passer _cell.Enemy pour transporter l identifiant.
+    /// </summary>
+    public void Initialize(EnemyRef enemyRef, int gridX = -1, int gridY = -1)
     {
-        _enemyType = enemyType;
+        _enemyType = enemyRef.Type;
+        _enemyId = enemyRef.Id;
         _gridX = gridX;
         _gridY = gridY;
-        _maxHalves = GetMaxHP(enemyType) * 2;   // GetMaxHP = cœurs → demis
+        _maxHalves = EnemyStats.MaxHPHearts(enemyRef) * 2;   // coeurs -> demis
         _currentHalves = _maxHalves;
         _originalPos = transform.position;
 
@@ -422,7 +445,7 @@ public class EnemyInstance : MonoBehaviour,
         var hero = HeroController.Instance;
         if (beh != null && hero != null)
         {
-            var data = EnemyDatabase.Instance?.Get(_enemyType);
+            var data = EnemyStats.DataOf(Enemy);   // 4d : resolution identifiant d abord
             int perc = data != null ? data.perceptionRadius : 3;
             var behType = data != null ? data.behavior : EnemyBehaviorType.Melee;
             int dx = hero.GridPosition.x - GridX;
@@ -665,7 +688,7 @@ public class EnemyInstance : MonoBehaviour,
     {
         HidePerceptionOverlay();
 
-        var data = EnemyDatabase.Instance?.Get(EnemyType);
+        var data = EnemyStats.DataOf(Enemy);   // 4d : resolution identifiant d abord
         int radius = data?.perceptionRadius ?? 3;
         EnemyBehaviorType behavior = data?.behavior ?? EnemyBehaviorType.Melee;
         Color overlayColor = data?.perceptionFogColor
@@ -918,55 +941,30 @@ public class EnemyInstance : MonoBehaviour,
     // Donnees par type
     // =========================================================================
 
-    private int GetMaxHP(CellContent t)
-    {
-        // Lire depuis EnemyDatabase si disponible
-        var db = EnemyDatabase.Instance;
-        var data = db?.Get(t);
-        if (data != null) return data.maxHP;
+    // ─── CHANTIER ④ 4b : LES QUATRE TABLES DE REPLI ONT DISPARU D ICI ─────────
+    //
+    // Chacune de ces methodes portait son propre « switch » de valeurs en dur,
+    // consulte quand EnemyDatabase n avait pas l entree. Quatre tables, et elles ne
+    // s accordaient pas entre elles : celle des PV ignorait Araignee, Chauve-souris
+    // et les Gobelins (« _ => 2 »), celle des degats ignorait Loup, Mercenaire et
+    // les Bandits (« _ => 1 »). Un ennemi absent de l asset recevait donc des
+    // valeurs fausses EN SILENCE, et differentes selon la question posee.
+    //
+    // Tout est maintenant dans EnemyDefaults — une seule table — et resolu par
+    // EnemyStats, seul arbitre du « asset d abord, defaut ensuite », qui previent en
+    // console quand il sert un defaut.
+    //
+    // Les valeurs sont reproduites au chiffre pres : rien ne change en jeu.
 
-        // Fallback hardcode
-        return t switch
-        {
-            CellContent.Enemy_Wolf => 2,
-            CellContent.Enemy_Bear => 6,
-            CellContent.Enemy_Mercenary => 3,
-            CellContent.Enemy_BanditSword => 3,
-            CellContent.Enemy_BanditArcher => 2,
-            _ => 2
-        };
-    }
+    // GetMaxHP(CellContent) supprime en 4d : son unique appelant (Initialize) passe
+    // desormais EnemyStats.MaxHPHearts(enemyRef) directement, pour que l identifiant
+    // soit pris en compte des la construction de l ennemi.
 
-    private int GetAttackDamage()
-    {
-        var db = EnemyDatabase.Instance;
-        var data = db?.Get(_enemyType);
-        if (data != null) return data.attackDmg;
-        return _enemyType switch
-        {
-            CellContent.Enemy_Bear => 2,
-            CellContent.Enemy_Spider => 4,
-            CellContent.Enemy_Bat => 3,
-            CellContent.Enemy_GoblinLance => 6,
-            CellContent.Enemy_GoblinMasse => 8,
-            _ => 1
-        };
-    }
+    /// <summary>Degats d attaque en COEURS — l unite du TIR. Voir EnemyStats.</summary>
+    private int GetAttackDamage() => EnemyStats.AttackHearts(Enemy);
 
-    /// <summary>Degats d attaque en DEMI-COEURS (1 = 0.5 HP). Priorite au champ
-    /// attackDamageHearts (coeurs, pas de 0.5) ; sinon on retombe sur attackDmg (coeurs) x2.
-    /// Minimum 1 demi des que l ennemi inflige quelque chose (pas d attaque a 0).</summary>
-    private int GetAttackHalfHearts()
-    {
-        var data = EnemyDatabase.Instance?.Get(_enemyType);
-        if (data != null)
-        {
-            if (data.attackDamageHearts > 0f)
-                return Mathf.Max(1, Mathf.RoundToInt(data.attackDamageHearts * 2f));
-            return Mathf.Max(1, data.attackDmg) * 2;
-        }
-        return Mathf.Max(1, GetAttackDamage()) * 2; // fallback legacy (coeurs) → demis
-    }
+    /// <summary>Degats d attaque en DEMI-COEURS — l unite de la MELEE. Voir EnemyStats.</summary>
+    private int GetAttackHalfHearts() => EnemyStats.AttackHalfHearts(Enemy);
 
     /// <summary>Formate des demi-coeurs en coeurs lisibles : 1→"0.5", 2→"1", 3→"1.5".</summary>
     private static string FormatHearts(int halves)
@@ -974,42 +972,8 @@ public class EnemyInstance : MonoBehaviour,
         return (halves / 2f).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    private int GetXPValue()
-    {
-        var db = EnemyDatabase.Instance;
-        var data = db?.Get(_enemyType);
-        if (data != null) return data.xpReward;
-        return _enemyType switch
-        {
-            CellContent.Enemy_Bear => 30,
-            CellContent.Enemy_BanditSword => 20,
-            CellContent.Enemy_BanditArcher => 25,
-            CellContent.Enemy_Spider => 15,
-            CellContent.Enemy_Bat => 12,
-            CellContent.Enemy_GoblinLance => 25,
-            CellContent.Enemy_GoblinMasse => 30,
-            _ => 10
-        };
-    }
+    /// <summary>XP gagnee en TUANT cet ennemi. Distincte de l XP de decouverte.</summary>
+    private int GetXPValue() => EnemyStats.XpOnKill(Enemy);
 
-    private string GetEnemyName()
-    {
-        var db = EnemyDatabase.Instance;
-        var data = db?.Get(_enemyType);
-        if (data != null && !string.IsNullOrEmpty(data.displayName))
-            return data.displayName;
-        return _enemyType switch
-        {
-            CellContent.Enemy_Wolf => "Loup",
-            CellContent.Enemy_Bear => "Ours",
-            CellContent.Enemy_Mercenary => "Mercenaire",
-            CellContent.Enemy_BanditSword => "Bandit",
-            CellContent.Enemy_BanditArcher => "Archer",
-            CellContent.Enemy_Spider => "Araignee",
-            CellContent.Enemy_Bat => "Chauve-Souris",
-            CellContent.Enemy_GoblinLance => "Goblin Lance",
-            CellContent.Enemy_GoblinMasse => "Goblin Masse",
-            _ => "Ennemi"
-        };
-    }
+    private string GetEnemyName() => EnemyStats.DisplayName(Enemy);
 }

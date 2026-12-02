@@ -308,12 +308,16 @@ public class ArenaGrid : MonoBehaviour, IGridContext
     {
         if (_grid == null) return;
 
-        var alive = new Dictionary<Vector2Int, CellContent>();
+        // Chantier ④ 4d : on retient la DESIGNATION complete (EnemyRef), pas la seule
+        // valeur d enum. Cette methode reconstruit le contenu des cases depuis les
+        // ennemis vivants : si elle ne reportait que le type, un ennemi designe par
+        // identifiant texte perdrait son identite a chaque resynchronisation.
+        var alive = new Dictionary<Vector2Int, EnemyRef>();
         foreach (var ei in EnemyInstance.All)
         {
             if (ei == null || ei.IsDead) continue;
             if (!IsInBounds(ei.GridX, ei.GridY)) continue;
-            alive[new Vector2Int(ei.GridX, ei.GridY)] = ei.EnemyType;
+            alive[new Vector2Int(ei.GridX, ei.GridY)] = ei.Enemy;
         }
 
         bool changed = false;
@@ -334,8 +338,17 @@ public class ArenaGrid : MonoBehaviour, IGridContext
         foreach (var kv in alive)
         {
             var cell = _grid[kv.Key.x, kv.Key.y];
-            if (cell.IsObstacle || cell.Content == kv.Value) continue;
-            cell.Content = kv.Value;
+            if (cell.IsObstacle) continue;
+
+            // Deja a jour ? Il faut comparer le TYPE **et** l identifiant : deux
+            // ennemis peuvent partager CellContent.Enemy et ne differer que par leur
+            // identifiant texte.
+            if (cell.Content == kv.Value.Type && cell.EnemyId == kv.Value.Id) continue;
+
+            // Content AVANT EnemyId : affecter Content efface EnemyId quand le
+            // contenu n est pas un ennemi (voir Cell.Content).
+            cell.Content = kv.Value.Type;
+            cell.EnemyId = kv.Value.Id;
             changed = true;
         }
 

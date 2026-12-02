@@ -13,7 +13,51 @@ public class Cell
     public int Y { get; private set; }
 
     // ─── Contenu & État ───────────────────────────────────────────────────────
-    public CellContent Content { get; set; }
+
+    private CellContent _content;
+
+    /// <summary>
+    /// Contenu de la case. Affecter autre chose qu un ennemi EFFACE EnemyId.
+    ///
+    /// ─── POURQUOI CET EFFACEMENT (chantier ④ 4d) ───
+    ///
+    /// Sans lui, un identifiant survivrait a la mort de son ennemi. La case repasse
+    /// a Empty mais garde « enemy.loup », puis un autre ennemi s y installe et
+    /// herite d une identite qui n est pas la sienne. Le bug serait rare, tardif et
+    /// tres difficile a relier a sa cause.
+    ///
+    /// CONSEQUENCE POUR LES DEPLACEMENTS : il faut affecter Content AVANT EnemyId,
+    /// sinon l affectation de Content efface l identifiant qu on vient de poser.
+    /// Les trois endroits concernes (GridManager.MoveEnemyContent,
+    /// UndergroundGrid.MoveEnemyOnGrid, ArenaGrid.SyncEnemyContents) le font dans
+    /// cet ordre, et le disent en commentaire.
+    /// </summary>
+    public CellContent Content
+    {
+        get => _content;
+        set
+        {
+            _content = value;
+            if (!CellContentRules.IsEnemy(value)) EnemyId = null;
+        }
+    }
+
+    /// <summary>
+    /// Identifiant texte de l ennemi occupant cette case, ou null (chantier ④ 4d).
+    ///
+    /// Vide pour les onze ennemis historiques, qui se designent par leur valeur
+    /// d enum. Renseigne pour un ennemi cree ensuite, qui n a PAS de valeur d enum
+    /// propre — la plage CellContent.Enemy_* (10 a 19) etant pleine.
+    /// </summary>
+    public string EnemyId { get; set; }
+
+    /// <summary>
+    /// Designation complete de l ennemi de cette case : identifiant si elle en a un,
+    /// valeur d enum sinon. C est ce qu il faut passer a EnemyStats, jamais Content
+    /// seul — sinon un ennemi defini par identifiant perdrait ses statistiques.
+    /// </summary>
+    public EnemyRef Enemy => new EnemyRef(_content, EnemyId);
+
     public CellState State { get; private set; }
     public BiomeType Biome { get; set; }
 
@@ -21,10 +65,36 @@ public class Cell
     public int AdjacentDangerCount { get; set; }
 
     // ─── Flags ────────────────────────────────────────────────────────────────
-    public bool IsEnemy => (int)Content >= 10 && (int)Content < 20;
+
+    /// <summary>
+    /// Cette case contient-elle un ennemi ? Boss COMPRIS depuis le chantier ④.
+    ///
+    /// ─── CE QUI A CHANGE, ET POURQUOI C EST IMPORTANT ───
+    ///
+    /// C'etait : (int)Content >= 10 && (int)Content < 20.
+    ///
+    /// Or Enemy_Boss = 99, HORS de cette plage : un boss n'etait donc PAS un ennemi
+    /// pour cette propriete, ni pour IsDangerous. D'ou les 19 endroits du projet qui
+    /// ecrivent « IsEnemy || IsBoss » a la main — et les 22 qui ont oublie de le
+    /// faire, et traitaient donc un boss comme une case inoffensive.
+    ///
+    /// La definition est maintenant unique (CellContentRules.IsEnemy) et par liste
+    /// explicite, pas par plage. Les « || IsBoss » restants sont devenus redondants ;
+    /// ils sont inoffensifs et laisses en place pour ne pas gonfler le diff.
+    /// </summary>
+    public bool IsEnemy => CellContentRules.IsEnemy(Content);
+
     public bool IsTreasure => (int)Content >= 20 && (int)Content < 30;
     public bool IsTrap => Content == CellContent.Trap;
-    public bool IsBoss => Content == CellContent.Enemy_Boss;
+
+    /// <summary>
+    /// Cette case contient-elle un boss ? Reste distinct d'IsEnemy : un boss EST un
+    /// ennemi (IsEnemy est vrai), mais il occupe plusieurs cases et publie
+    /// OnBossRevealed. Deviendra pilote par EnemyData.isBoss en 4c, ce qui
+    /// permettra plusieurs boss distincts sans nouvelle valeur d'enum.
+    /// </summary>
+    public bool IsBoss => CellContentRules.IsBoss(Content);
+
     public bool IsDangerous => IsEnemy || IsTrap;
     public bool IsEmpty => Content == CellContent.Empty;
     public bool IsNumber => Content == CellContent.Number;
@@ -49,24 +119,27 @@ public class Cell
     public bool IsFlagged => State == CellState.Flagged;
 
     // ─── Danger (pour génération et logique) ──────────────────────────────────
-    public bool CountsAsAdjacentDanger => IsDangerous || IsBoss;
+    // Etait « IsDangerous || IsBoss ». Le « || IsBoss » compensait l exclusion du
+    // boss par l ancien IsEnemy ; il est devenu inutile.
+    public bool CountsAsAdjacentDanger => IsDangerous;
 
     // ─── XP accordée à la révélation ──────────────────────────────────────────
+    //
+    // Chantier ④ 4b : les ENNEMIS sont partis d ici. Leurs sept valeurs étaient
+    // codées dans ce switch, donc impossibles à régler par asset — et les quatre
+    // ennemis de grotte n y figuraient même pas, d où leurs 0 XP de découverte.
+    //
+    // Les trésors, le piège, la case vide et le chiffre RESTENT : ce ne sont pas des
+    // ennemis, ils n ont pas d EnemyData, et leur place est bien ici.
     public int XPValue
     {
         get
         {
             if (IsEmpty) return 1;
             if (IsNumber) return 0; // XP accordée seulement pour les cases vides/ennemis
+            if (IsEnemy) return EnemyStats.XpOnReveal(Enemy);   // 4d : Enemy, pas Content
             return Content switch
             {
-                CellContent.Enemy_Wolf => 5,
-                CellContent.Enemy_Mercenary => 7,
-                CellContent.Enemy_BanditSword => 7,
-                CellContent.Enemy_BanditArcher => 8,
-                CellContent.Enemy_Bear => 12,
-                CellContent.Enemy_Crab => 8,
-                CellContent.Enemy_Boss => 100,
                 CellContent.Treasure_Campfire => 10,
                 CellContent.Treasure_Flower => 10,
                 CellContent.Treasure_Chest => 15,
@@ -79,19 +152,20 @@ public class Cell
     }
 
     // ─── Dégâts infligés si révélé ────────────────────────────────────────────
+    /// <summary>
+    /// Dégâts subis par le héros à la révélation de cette case, en COEURS
+    /// (publié comme OnPlayerDamaged.Damage, qui est bien en cœurs).
+    ///
+    /// Chantier ④ 4b : même déplacement que XPValue — les ennemis passent par
+    /// EnemyStats, le piège reste ici.
+    /// </summary>
     public int DamageOnReveal
     {
         get
         {
+            if (IsEnemy) return EnemyStats.DamageOnRevealHearts(Enemy);   // 4d : Enemy, pas Content
             return Content switch
             {
-                CellContent.Enemy_Wolf => 1,
-                CellContent.Enemy_Mercenary => 1,
-                CellContent.Enemy_BanditSword => 1,
-                CellContent.Enemy_BanditArcher => 1,
-                CellContent.Enemy_Crab => 1,
-                CellContent.Enemy_Bear => 2,
-                CellContent.Enemy_Boss => 3,
                 CellContent.Trap => 1,
                 _ => 0
             };

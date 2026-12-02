@@ -742,10 +742,21 @@ public class GridManager : MonoBehaviour, IGridContext
         var toCell = GetCell(toX, toY);
         if (fromCell == null || toCell == null) return;
 
-        // Swap du contenu
+        // Swap du contenu — ORDRE IMPORTANT (chantier ④ 4d).
+        //
+        // L identifiant doit VOYAGER avec le contenu : sans ca, un ennemi designe par
+        // identifiant texte perdrait son identite au premier decalage de grille, et
+        // retomberait silencieusement sur sa valeur d enum.
+        //
+        // Content AVANT EnemyId, parce que l affectation de Content efface EnemyId
+        // quand le nouveau contenu n est pas un ennemi (voir Cell.Content).
         CellContent content = fromCell.Content;
+        string movedId = fromCell.EnemyId;
+
         toCell.Content = content;
-        fromCell.Content = CellContent.Empty;
+        toCell.EnemyId = movedId;
+
+        fromCell.Content = CellContent.Empty;   // efface aussi fromCell.EnemyId
 
         // Recalculer toutes les adjacences
         MinesweeperLogic.ComputeAllAdjacencies(_grid, _currentWidth, _currentHeight);
