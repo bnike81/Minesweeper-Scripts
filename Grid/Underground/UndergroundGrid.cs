@@ -118,6 +118,12 @@ public class UndergroundGrid : MonoBehaviour, IGridContext
 
         fromCell.Content = CellContent.Empty;   // efface aussi fromCell.EnemyId
 
+        // 6g2 : l objet suit la donnee avant tout rafraichissement, sinon la vue de
+        // la case d arrivee y fait naitre un clone. Voir GridManager.MoveEnemyOnGrid
+        // pour le raisonnement complet.
+        var stray = EnemyInstance.AliveAt(fromX, fromY, GridLayer.Underground);   // 6h1
+        if (stray != null) stray.SetGridPosition(toX, toY);
+
         MinesweeperLogic.ComputeAllAdjacencies(_grid, _width, _height);
         UndergroundCellView.RefreshFloorNumbers();
     }
@@ -358,19 +364,17 @@ public class UndergroundGrid : MonoBehaviour, IGridContext
         for (int i = available.Count - 1; i > 0; i--)
         { int j = Random.Range(0, i + 1); (available[i], available[j]) = (available[j], available[i]); }
 
-        CellContent[] caveEnemies = {
-            CellContent.Enemy_Spider, CellContent.Enemy_Spider, CellContent.Enemy_Spider,
-            CellContent.Enemy_Bat,    CellContent.Enemy_Bat,    CellContent.Enemy_Bat,
-            CellContent.Enemy_GoblinLance, CellContent.Enemy_GoblinLance,
-            CellContent.Enemy_GoblinMasse, CellContent.Enemy_GoblinMasse,
-        };
-
         int enemyCount = Mathf.RoundToInt(available.Count * config.dangerRatio);
         int placed = 0;
         for (int i = 0; i < available.Count && placed < enemyCount; i++)
         {
             if (available[i].Content != CellContent.Empty) continue;
-            available[i].Content = caveEnemies[Random.Range(0, caveEnemies.Length)];
+
+            // Chantier ④ 4e : la table est maintenant reglable, et transporte
+            // l identifiant texte des ennemis qui n ont pas de valeur d enum.
+            var entry = RollCaveEnemy();
+            available[i].Content = entry.content;       // AVANT EnemyId (cf. Cell.Content)
+            available[i].EnemyId = entry.enemyId;
             placed++;
         }
 
@@ -432,4 +436,62 @@ public class UndergroundGrid : MonoBehaviour, IGridContext
 
     public bool IsExitPortal(int x, int y) => x == _exitPos.x && y == _exitPos.y;
     public bool IsEntryPortal(int x, int y) => x == _entryPos.x && y == _entryPos.y;
+
+    // =========================================================================
+    // Table des ennemis de grotte (chantier ④ 4e)
+    // =========================================================================
+    //
+    // ─── CE QUE C ETAIT ───
+    //
+    // Un tableau CellContent[] declare DANS la methode de peuplement :
+    //
+    //     Spider x3, Bat x3, GoblinLance x2, GoblinMasse x2
+    //
+    // Les repetitions servaient de poids. N etant pas un champ, il n etait ni
+    // reglable depuis l editeur ni capable de porter un identifiant texte — donc
+    // aucun ennemi ajoute apres le chantier ④ ne pouvait apparaitre en grotte.
+    //
+    // ─── POURQUOI UN REPLI ET PAS UNE SIMPLE CONVERSION ───
+    //
+    // Un tableau serialise ajoute a un composant deja pose en scene se relit VIDE.
+    // Convertir sans repli aurait donc vide les grottes de tous leurs ennemis, en
+    // silence. Tant que le champ est vide, la liste historique sert, a l identique.
+    //
+    // Pour regler la table : remplir « Cave Enemies » sur le composant
+    // UndergroundGrid. Repeter une entree pour l alourdir, comme avant.
+
+    [Header("=== Ennemis de grotte (chantier ④ 4e) ===")]
+    [Tooltip("Table des ennemis places en grotte. VIDE = la liste historique " +
+             "(Araignee x3, Chauve-souris x3, Gobelin Lance x2, Gobelin Masse x2). " +
+             "Repeter une entree pour augmenter son poids.\n\n" +
+             "Pour un ennemi ajoute apres le chantier ④ : content = CellContent.Enemy " +
+             "et enemyId = son identifiant texte.")]
+    [SerializeField] private SpawnEntry[] _caveEnemies;
+
+    /// <summary>Liste historique, servie tant que _caveEnemies est vide.</summary>
+    private static readonly CellContent[] _caveEnemiesLegacy = {
+        CellContent.Enemy_Spider, CellContent.Enemy_Spider, CellContent.Enemy_Spider,
+        CellContent.Enemy_Bat,    CellContent.Enemy_Bat,    CellContent.Enemy_Bat,
+        CellContent.Enemy_GoblinLance, CellContent.Enemy_GoblinLance,
+        CellContent.Enemy_GoblinMasse, CellContent.Enemy_GoblinMasse,
+    };
+
+    /// <summary>
+    /// Tire un ennemi de grotte : la table reglee si elle existe, la liste
+    /// historique sinon. Ne renvoie jamais null.
+    /// </summary>
+    private SpawnEntry RollCaveEnemy()
+    {
+        if (_caveEnemies != null && _caveEnemies.Length > 0)
+        {
+            var e = _caveEnemies[Random.Range(0, _caveEnemies.Length)];
+            if (e != null) return e;
+        }
+
+        return new SpawnEntry
+        {
+            content = _caveEnemiesLegacy[Random.Range(0, _caveEnemiesLegacy.Length)],
+            enemyId = null
+        };
+    }
 }

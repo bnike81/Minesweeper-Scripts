@@ -42,7 +42,13 @@ public readonly struct EnemyRef
     public EnemyRef(CellContent type, string id = null)
     {
         Type = type;
-        Id = id;
+
+        // Meme normalisation que Cell.EnemyId, et pour la meme raison : « pas
+        // d identifiant » ne doit s ecrire que null, jamais "". Un champ texte
+        // d inspecteur Unity vaut "" et non null, donc sans cette ligne un EnemyRef
+        // venu d un asset ne serait pas egal au meme EnemyRef venu d un CellContent.
+        // Cf. chantier ⑥ 6f.
+        Id = string.IsNullOrWhiteSpace(id) ? null : id;
     }
 
     /// <summary>Cet ennemi est-il designe par un identifiant texte ?</summary>

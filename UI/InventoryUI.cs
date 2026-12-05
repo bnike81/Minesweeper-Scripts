@@ -268,8 +268,17 @@ public class InventoryUI : MonoBehaviour
 
         Vector3 screenPos = cam.WorldToScreenPoint(evt.WorldPos);
 
-        // Destination : bourse si or, sac si autre
-        RectTransform target = evt.ItemID == ItemID.PieceOr
+        // Destination : bourse si MONNAIE, sac si autre.
+        //
+        // Chantier ⑤ reduit : on demande le TYPE de l objet au lieu de reconnaitre
+        // ItemID.PieceOr. Inventory.AddItem posait deja exactement cette question au
+        // meme endroit (itemType == ItemType.Currency) pour router vers la bourse ;
+        // l interface, elle, reconnaissait une piece precise. Une seconde monnaie
+        // aurait donc atterri dans le sac A L ECRAN tout en allant dans la bourse
+        // pour de vrai.
+        bool isCurrency = IsCurrency(evt.ItemID);
+
+        RectTransform target = isCurrency
             ? _btnPurse?.GetComponent<RectTransform>()
             : _btnBackpack?.GetComponent<RectTransform>();
 
@@ -277,11 +286,26 @@ public class InventoryUI : MonoBehaviour
 
         StartCoroutine(FlyToTarget(screenPos, target, evt.ItemID));
 
-        // Bounce sur le sac apres le vol
-        if (evt.ItemID != ItemID.PieceOr && _btnBackpack != null)
+        // Bounce sur la destination reelle
+        if (!isCurrency && _btnBackpack != null)
             StartCoroutine(BounceIcon(_btnBackpack.GetComponent<RectTransform>()));
-        else if (evt.ItemID == ItemID.PieceOr && _btnPurse != null)
+        else if (isCurrency && _btnPurse != null)
             StartCoroutine(BounceIcon(_btnPurse.GetComponent<RectTransform>()));
+    }
+
+    /// <summary>
+    /// Cet objet est-il de la MONNAIE ? Question posee a la DONNEE (ItemData.itemType),
+    /// pas a l identifiant.
+    ///
+    /// L evenement OnItemPickedUp ne transporte qu un ItemID, d ou la resolution par la
+    /// base. Si la base n est pas encore prete, repli sur ItemID.PieceOr : l animation
+    /// reste juste pour la seule monnaie existante au lieu d etre muette.
+    /// </summary>
+    private static bool IsCurrency(ItemID id)
+    {
+        var data = Inventory.Database != null ? Inventory.Database.Get(id) : null;
+        if (data != null) return data.itemType == ItemType.Currency;
+        return id == ItemID.PieceOr;
     }
 
     private IEnumerator FlyToTarget(Vector3 startScreen, RectTransform target, ItemID itemID)
@@ -294,8 +318,10 @@ public class InventoryUI : MonoBehaviour
         flyGo.transform.SetParent(canvas.transform, false);
         var img = flyGo.AddComponent<Image>();
 
-        // Choisir le sprite selon l'item
-        img.sprite = itemID == ItemID.PieceOr ? _coinFlySprite : null;
+        // Choisir le sprite selon l'item. _coinFlySprite est le visuel de la piece qui
+        // vole vers la bourse : il vaut pour toute MONNAIE, pas pour une piece d or
+        // en particulier.
+        img.sprite = IsCurrency(itemID) ? _coinFlySprite : null;
         img.SetNativeSize();
 
         var flyRect = flyGo.GetComponent<RectTransform>();

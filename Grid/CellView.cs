@@ -232,8 +232,8 @@ public class CellView : MonoBehaviour, IPointerClickHandler, ICellView
         if (CellContentRules.IsEnemy(_cell.Content))
         {
             SetBg(_groundRevealedSprite); HideNumber();
-            SetIcon(GetEnemySprite(_cell.Content));
-            SpawnEnemyInstance(_cell.Content);
+            SetIcon(GetEnemySprite(_cell.Enemy));
+            SpawnEnemyInstance(_cell.Enemy);
             return;
         }
 
@@ -428,14 +428,14 @@ public class CellView : MonoBehaviour, IPointerClickHandler, ICellView
     // Si un gridIcon n est pas renseigne, supprimer ces champs ferait disparaitre
     // l icone de cet ennemi. Le repli evite ca, et EnemyStats le signale en console
     // une fois par ennemi pour que tu saches quoi completer.
-    private Sprite GetEnemySprite(CellContent c)
+    private Sprite GetEnemySprite(EnemyRef c)
     {
         // 1) L asset d abord.
         var fromData = EnemyStats.GridIcon(c);
         if (fromData != null) return fromData;
 
         // 2) Repli : les six sprites historiques de cette vue.
-        var legacy = c switch
+        var legacy = c.Type switch
         {
             CellContent.Enemy_Wolf => _wolfSprite,
             CellContent.Enemy_Bear => _bearSprite,
@@ -485,16 +485,31 @@ public class CellView : MonoBehaviour, IPointerClickHandler, ICellView
             trap.Initialize(pos, cs);
     }
 
-    private void SpawnEnemyInstance(CellContent enemyType)
+    // Chantier ④ 4e : EnemyRef et non CellContent, pour transporter l identifiant
+    // texte des ennemis qui n ont pas de valeur d enum propre. La conversion
+    // implicite depuis CellContent garde les anciens appels valides.
+    private void SpawnEnemyInstance(EnemyRef enemyType)
     {
-        if (_enemyInstance != null) return;
+        // 6f, corrige en 6g : une reference peut etre perimee quand l objet vient
+        // d etre detruit — Unity differe Destroy a la fin de l image — et elle
+        // empechait alors la recreation. Un ennemi VIVANT, meme parti ailleurs, est
+        // au contraire une raison de ne rien faire : le recreer ici en ferait un
+        // clone. Voir ForestCellView pour le detail.
+        if (_enemyInstance != null)
+        {
+            if (!_enemyInstance.IsDespawned) return;
+            _enemyInstance = null;
+        }
+
+        // 6g2 : cette vue n avait AUCUNE garde anti-doublon, contrairement aux vues
+        // foret et plage — elle pouvait donc creer un second ennemi sur une case
+        // deja tenue. Meme arbitre unique que les autres.
+        if (_cell != null && EnemyInstance.AliveAt(_cell.X, _cell.Y, GridLayer.Surface) != null) return;   // 6h1
 
         HideIcon();
         if (_iconRenderer != null) _iconRenderer.enabled = false;
 
-        // Utiliser EnemyDatabase si disponible
-        var db = EnemyDatabase.Instance;
-        var data = db?.Get(enemyType);
+        var data = EnemyStats.DataOf(enemyType);   // 4e : identifiant d abord
 
         GameObject go;
 
@@ -521,6 +536,6 @@ public class CellView : MonoBehaviour, IPointerClickHandler, ICellView
 
         _enemyInstance = go.GetComponent<EnemyInstance>();
         if (_enemyInstance == null) _enemyInstance = go.AddComponent<EnemyInstance>();
-        _enemyInstance.Initialize(enemyType, _cell.X, _cell.Y);
+        _enemyInstance.Initialize(enemyType, _cell.X, _cell.Y, GridLayer.Surface);
     }
 }

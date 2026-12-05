@@ -58,25 +58,43 @@ public class LevelSpawnConfig
     [Tooltip("Entrees de spawn - les poids sont relatifs (pas besoin que = 100)")]
     public SpawnEntry[] entries;
 
-    /// <summary>Tire un CellContent aleatoire selon les poids</summary>
-    public CellContent Roll()
+    /// <summary>
+    /// Tire une ENTREE complete selon les poids (chantier ④ 4e), ou null si la
+    /// table est vide.
+    ///
+    /// ─── POURQUOI PAS JUSTE UN CellContent ───
+    ///
+    /// Un ennemi ajoute apres le chantier ④ se designe par un identifiant texte,
+    /// pas par une valeur d enum — la plage 10..19 est pleine. Renvoyer seulement
+    /// le contenu perdrait donc l identite de l ennemi tire, et toutes les cases
+    /// en CellContent.Enemy deviendraient indistinguables.
+    ///
+    /// Roll() est conserve juste en dessous pour les appelants qui n ont besoin que
+    /// du contenu (pieges, tresors).
+    /// </summary>
+    public SpawnEntry RollEntry()
     {
-        if (entries == null || entries.Length == 0)
-            return CellContent.Enemy_Wolf;
+        if (entries == null || entries.Length == 0) return null;
 
         float total = 0f;
         foreach (var e in entries) total += Mathf.Max(0, e.weight);
-        if (total <= 0) return CellContent.Enemy_Wolf;
+        if (total <= 0) return null;
 
         float roll = Random.Range(0f, total);
         float cumul = 0f;
         foreach (var e in entries)
         {
             cumul += Mathf.Max(0, e.weight);
-            if (roll <= cumul) return e.content;
+            if (roll <= cumul) return e;
         }
-        return entries[entries.Length - 1].content;
+        return entries[entries.Length - 1];
     }
+
+    // Roll() SUPPRIME en chantier ④ 4e : apres conversion des trois sites de tirage
+    // (GridManager x2, BeachGenerator) il n avait plus aucun appelant, et le garder
+    // aurait invite a s en servir — or il perd l identifiant texte de l ennemi tire,
+    // ce qui est exactement le bug que cette sous-etape supprime. Utiliser
+    // RollEntry() et lire .content si seul le contenu interesse.
 
     /// <summary>Retourne true si cette config contient des traps</summary>
     public bool HasTraps()
@@ -111,8 +129,19 @@ public class LevelSpawnConfig
 [System.Serializable]
 public class SpawnEntry
 {
-    [Tooltip("Type de contenu a spawner")]
+    [Tooltip("Type de contenu a spawner.\n\n" +
+             "Pour un ennemi AJOUTE APRES LE CHANTIER ④, mettre CellContent.Enemy et " +
+             "renseigner l identifiant ci-dessous : la plage CellContent.Enemy_* " +
+             "(10 a 19) est pleine, ces ennemis n ont donc pas de valeur propre.")]
     public CellContent content = CellContent.Enemy_Wolf;
+
+    [Tooltip("Identifiant texte de l ennemi (« enemy.loup »), FACULTATIF.\n\n" +
+             "Laisse vide, l ennemi est designe par la valeur ci-dessus — c est le cas " +
+             "des onze ennemis historiques, et rien ne change pour eux.\n\n" +
+             "Renseigne, c est LUI qui fait autorite : indispensable avec " +
+             "CellContent.Enemy, qui ne dit que « un ennemi » sans dire lequel.\n\n" +
+             "Sans effet sur un piege ou un tresor.")]
+    public string enemyId = "";
 
     [Tooltip("Poids relatif (ex: 40 = 40%)")]
     [Range(0, 100)]

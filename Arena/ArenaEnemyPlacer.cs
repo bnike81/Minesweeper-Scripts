@@ -15,10 +15,16 @@ public class ArenaEnemyPlacer : MonoBehaviour
     /// Place un ennemi a la position grille demandée. Retourne l EnemyInstance.
     /// Ne modifie PAS la grille (IsEnemy doit être mis avant via ArenaGrid.MarkEnemyAt).
     /// </summary>
-    public EnemyInstance PlaceEnemy(CellContent enemyType, int gridX, int gridY, ArenaGrid grid)
+    /// <summary>
+    /// Place un ennemi en arene. Chantier ④ 4e : EnemyRef et non CellContent, pour
+    /// accepter un ennemi designe par identifiant texte. La conversion implicite
+    /// depuis CellContent garde les appels existants valides.
+    /// </summary>
+    public EnemyInstance PlaceEnemy(EnemyRef enemyType, int gridX, int gridY, ArenaGrid grid)
     {
-        var db = EnemyDatabase.Instance;
-        var data = db?.Get(enemyType);
+        // 4e : la resolution passe par EnemyStats (identifiant d abord), donc la
+        // variable locale db, devenue inutilisee, a disparu.
+        var data = EnemyStats.DataOf(enemyType);
 
         GameObject go;
         // Utiliser GridToWorld pour appliquer l offset de la grille

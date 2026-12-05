@@ -130,7 +130,10 @@ public class HeroInteraction : MonoBehaviour
             // Javelot planté (munition) : va au COMPTEUR, PAS à l'inventaire. Bloqué si le
             // stock est plein. Anim de collecte SIMPLE (comme les autres objets, sans "1ère
             // découverte") ; le +1 au compteur se fait À LA FIN de l'anim.
-            if (item != null && item.itemID == ItemID.Javelin)
+            // Chantier ⑤ reduit : on demande a l OBJET s il est une munition, au lieu de
+            // reconnaitre un identifiant precis. Une fleche ou une pierre de fronde
+            // passeront ici sans toucher au code du heros.
+            if (item != null && item.IsAmmo)
             {
                 var hc = HeroCombat.Instance;
                 if (hc == null || !hc.CanRecoverJavelin())

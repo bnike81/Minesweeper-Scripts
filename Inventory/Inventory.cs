@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using System.Collections.Generic;
 
 /// <summary>
@@ -6,7 +6,7 @@ using System.Collections.Generic;
 /// Singleton accessible partout via Inventory.Instance.
 /// Publie OnInventoryChanged a chaque modification.
 /// </summary>
-public class Inventory : MonoBehaviour
+public class Inventory : MonoBehaviour, ISaveable
 {
     public static Inventory Instance { get; private set; }
 
@@ -70,8 +70,8 @@ public class Inventory : MonoBehaviour
         InitSlots();
     }
 
-    private void OnEnable() { EventBus.Subscribe<OnRunStarted>(OnRunStarted); }
-    private void OnDisable() { EventBus.Unsubscribe<OnRunStarted>(OnRunStarted); }
+    private void OnEnable() { EventBus.Subscribe<OnRunStarted>(OnRunStarted); SaveSystem.Register(this); }
+    private void OnDisable() { EventBus.Unsubscribe<OnRunStarted>(OnRunStarted); SaveSystem.Unregister(this); }
 
     private void OnRunStarted(OnRunStarted evt)
     {
@@ -259,4 +259,142 @@ public class Inventory : MonoBehaviour
             if (slot.IsEmpty) return false;
         return true;
     }
+
+    // =========================================================================
+    // Sauvegarde de l INVENTAIRE (chantier 6c)
+    // =========================================================================
+    //
+    // ─── ON ECRIT L IDENTITE, PAS LA REFERENCE ───
+    //
+    // Slot.item est un ItemData, c est-a-dire un ScriptableObject : une REFERENCE
+    // d objet, qui ne se serialise pas. On ecrit donc l identifiant de l objet et on
+    // le retrouve dans la base au chargement. C est le meme raisonnement que pour
+    // les ennemis du chantier 4, et c est pour ca que ces chantiers passaient avant
+    // celui-ci.
+    //
+    // ─── POURQUOI LE NOM DE L ENUM ET PAS SA VALEUR ───
+    //
+    // On ecrit « PieceOr » et non 1. Un entier se decale des qu on supprime ou
+    // reordonne une valeur de l enum ItemID, et toutes les sauvegardes deviennent
+    // fausses EN SILENCE : le joueur retrouve des pommes a la place de son or. Le
+    // nom, lui, ne bouge qu a un renommage volontaire, et un renommage se voit.
+    //
+    // ─── CE QUI EST SAUVEGARDE ───
+    //
+    // Les emplacements (objet + quantite), l or, et la liste des objets DECOUVERTS —
+    // celle qui declenche l animation de premiere decouverte. Sans elle, chaque
+    // chargement ferait redecouvrir tout l inventaire.
+    //
+    // Pas _slotCount : c est un reglage du composant, comme les stats de PlayerStats.
+
+    /// <summary>Etat de l inventaire, tel qu il est ecrit dans le fichier.</summary>
+    [System.Serializable]
+    public class InventorySave
+    {
+        public int gold;
+        public string[] slotItem;        // nom d enum ItemID, ou null si vide
+        public int[] slotQuantity;
+        public string[] discovered;      // noms d enum des objets deja decouverts
+    }
+
+    public string SaveId => "player.inventory";
+
+    /// <summary>20 : une entite du joueur, au meme rang que sa position.</summary>
+    public int RestoreOrder => 20;
+
+    public object CaptureState()
+    {
+        int n = _slots != null ? _slots.Length : 0;
+        var d = new InventorySave
+        {
+            gold = _gold,
+            slotItem = new string[n],
+            slotQuantity = new int[n]
+        };
+
+        for (int i = 0; i < n; i++)
+        {
+            var s = _slots[i];
+            if (s == null || s.IsEmpty) continue;
+            d.slotItem[i] = s.item.itemID.ToString();
+            d.slotQuantity[i] = s.quantity;
+        }
+
+        var disc = new System.Collections.Generic.List<string>();
+        foreach (var id in _discovered) disc.Add(id.ToString());
+        d.discovered = disc.ToArray();
+
+        return d;
+    }
+
+    public void RestoreState(SaveState state)
+    {
+        if (state.IsEmpty) return;
+
+        var d = state.As<InventorySave>();
+
+        if (_slots == null)
+        {
+            Debug.LogWarning("[Save] player.inventory : emplacements pas encore crees, " +
+                             "inventaire inchange.");
+            return;
+        }
+
+        _gold = d.gold;
+
+        // Vider d abord : un emplacement occupe dans la partie en cours et vide dans
+        // la sauvegarde doit se vider, pas garder son contenu.
+        for (int i = 0; i < _slots.Length; i++)
+        {
+            if (_slots[i] == null) _slots[i] = new Slot();
+            _slots[i].item = null;
+            _slots[i].quantity = 0;
+        }
+
+        var db = Database;
+        int restored = 0, unknown = 0;
+
+        if (d.slotItem != null)
+        {
+            // Le nombre d emplacements peut avoir change entre la sauvegarde et
+            // maintenant (reglage du composant) : on remplit ce qui rentre, et on dit
+            // ce qui ne rentre pas plutot que de le perdre en silence.
+            int n = Mathf.Min(_slots.Length, d.slotItem.Length);
+            for (int i = 0; i < n; i++)
+            {
+                if (string.IsNullOrEmpty(d.slotItem[i])) continue;
+                if (!System.Enum.TryParse(d.slotItem[i], out ItemID id)) { unknown++; continue; }
+
+                var data = db != null ? db.Get(id) : null;
+                if (data == null) { unknown++; continue; }
+
+                _slots[i].item = data;
+                _slots[i].quantity = d.slotQuantity != null && i < d.slotQuantity.Length
+                    ? Mathf.Max(1, d.slotQuantity[i]) : 1;
+                restored++;
+            }
+
+            if (d.slotItem.Length > _slots.Length)
+                Debug.LogWarning($"[Save] player.inventory : la sauvegarde avait " +
+                                 $"{d.slotItem.Length} emplacements, l inventaire en a " +
+                                 $"{_slots.Length}. Le surplus est perdu.");
+        }
+
+        _discovered.Clear();
+        if (d.discovered != null)
+            foreach (var s in d.discovered)
+                if (System.Enum.TryParse(s, out ItemID id)) _discovered.Add(id);
+
+        if (unknown > 0)
+            Debug.LogWarning($"[Save] player.inventory : {unknown} objet(s) inconnu(s) " +
+                             $"ignore(s) — renomme(s) dans l enum, ou absent(s) de " +
+                             $"ItemDatabase.");
+
+        // L interface ne sait pas que l inventaire a change.
+        EventBus.Publish(new OnInventoryChanged());
+        EventBus.Publish(new OnGoldChanged { Amount = 0, Total = _gold });
+
+        Debug.Log($"[Save] player.inventory restaure : {restored} objet(s), {_gold} or.");
+    }
+
 }

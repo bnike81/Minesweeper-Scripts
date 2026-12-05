@@ -124,7 +124,7 @@ public class BeachCellView : CellViewBase, ITreeLayer
             default:
                 HideNumber();
                 HideIcon();
-                SpawnEnemyInstance(_cell.Content);
+                SpawnEnemyInstance(_cell.Enemy);   // 6f : Enemy, pas Content
                 break;
         }
     }
@@ -133,26 +133,30 @@ public class BeachCellView : CellViewBase, ITreeLayer
     // ENEMY SPAWN — identique à ForestCellView
     // =========================================================================
 
-    private void SpawnEnemyInstance(CellContent enemyType)
+    /// <summary>
+    /// Copie fidele de ForestCellView.SpawnEnemyInstance — y compris les deux
+    /// corrections de la 6f : la reference peut etre perimee (Destroy est differe,
+    /// et un ennemi peut avoir roame), et l identifiant de la case doit suivre
+    /// jusqu a Initialize. Voir ForestCellView pour le raisonnement complet.
+    /// </summary>
+    private void SpawnEnemyInstance(EnemyRef enemyRef)
     {
-        if (_enemyInstance != null) return;
+        if (_enemyInstance != null)
+        {
+            if (!_enemyInstance.IsDespawned) return;   // 6g : vivant = ne rien faire
+            _enemyInstance = null;
+        }
 
         // Anti-doublon : ne pas créer d ennemi si un ennemi vivant occupe déjà
         // cette case. En arène, SyncEnemyContents re-marque la case d un ennemi qui
         // vient de s y déplacer (ou en attente de destruction lors d un changement
         // de stage/config) puis rafraîchit les vues ; sans cette garde, ShowRevealed
         // ferait apparaître un clone. En aventure, la garde ne change rien.
-        if (_cell != null)
-        {
-            foreach (var other in EnemyInstance.All)
-            {
-                if (other == null || other.IsDead) continue;
-                if (other.GridX == _cell.X && other.GridY == _cell.Y) return;
-            }
-        }
+        //
+        // 6g2 : arbitre unique, cf. ForestCellView.
+        if (_cell != null && EnemyInstance.AliveAt(_cell.X, _cell.Y, GridLayer.Surface) != null) return;   // 6h1
 
-        var db = EnemyDatabase.Instance;
-        var data = db?.Get(enemyType);
+        var data = EnemyStats.DataOf(enemyRef);   // 6f : identifiant d abord
 
         GameObject go;
         if (data != null && data.prefab != null)
@@ -173,7 +177,7 @@ public class BeachCellView : CellViewBase, ITreeLayer
 
         _enemyInstance = go.GetComponent<EnemyInstance>();
         if (_enemyInstance == null) _enemyInstance = go.AddComponent<EnemyInstance>();
-        _enemyInstance.Initialize(enemyType, _cell.X, _cell.Y);
+        _enemyInstance.Initialize(enemyRef, _cell.X, _cell.Y, GridLayer.Surface);   // 6f : l identifiant suit
     }
 
     // =========================================================================

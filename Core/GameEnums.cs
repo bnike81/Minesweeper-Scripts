@@ -45,6 +45,25 @@ public enum CellContent
     Enemy_GoblinLance = 18,
     Enemy_GoblinMasse = 19,
     Enemy_Boss = 99,
+
+    // ─── LA valeur des ennemis AJOUTES APRES LE CHANTIER ④ ───────────────────
+    //
+    // 50, volontairement loin de toutes les plages existantes : ennemis
+    // historiques en 10..19, tresors en 20..24, piege a 30, boss a 99. Aucun
+    // risque de collision avec un champ deja serialise.
+    //
+    // CE QUE CETTE VALEUR SIGNIFIE : « un ennemi, lequel est dit par
+    // l identifiant texte ». Plusieurs ennemis differents la partagent donc, et
+    // c est normal — leur identite est dans Cell.EnemyId, pas ici. Une case en
+    // CellContent.Enemy SANS EnemyId est inutilisable, et EnemyDatabase le
+    // signale.
+    //
+    // POURQUOI ELLE EXISTE : la plage 10..19 est pleine (20 est Treasure_Chest),
+    // donc un onzieme ennemi ne peut plus avoir sa propre valeur. Et EnemyData
+    // n est pas un ScriptableObject mais une classe imbriquee dans l asset
+    // EnemyDatabase : on ne peut pas la referencer depuis un autre asset. Un
+    // identifiant texte etait la seule designation possible.
+    Enemy = 50,
     Treasure_Chest = 20,
     Treasure_Campfire = 21,
     Treasure_Flower = 22,
@@ -214,6 +233,10 @@ public static class CellContentRules
             case CellContent.Enemy_GoblinLance:
             case CellContent.Enemy_GoblinMasse:
             case CellContent.Enemy_Boss:
+
+            // Les ennemis definis par identifiant texte (chantier ④ 4e). Une seule
+            // valeur pour tous : c est Cell.EnemyId qui dit lequel.
+            case CellContent.Enemy:
                 return true;
             default:
                 return false;

@@ -153,8 +153,14 @@ public class BeachGenerator : MonoBehaviour
 
             if (isEnemy)
             {
-                cell.Content = beachConfig.Roll();
-                replaced++;
+                // Chantier ④ 4e : l entree complete, pour transporter l identifiant.
+                var entry = beachConfig.RollEntry();
+                if (entry != null)
+                {
+                    cell.Content = entry.content;   // AVANT EnemyId (cf. Cell.Content)
+                    cell.EnemyId = entry.enemyId;
+                    replaced++;
+                }
             }
         }
 

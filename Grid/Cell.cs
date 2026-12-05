@@ -28,7 +28,7 @@ public class Cell
     ///
     /// CONSEQUENCE POUR LES DEPLACEMENTS : il faut affecter Content AVANT EnemyId,
     /// sinon l affectation de Content efface l identifiant qu on vient de poser.
-    /// Les trois endroits concernes (GridManager.MoveEnemyContent,
+    /// Les trois endroits concernes (GridManager.MoveEnemyOnGrid,
     /// UndergroundGrid.MoveEnemyOnGrid, ArenaGrid.SyncEnemyContents) le font dans
     /// cet ordre, et le disent en commentaire.
     /// </summary>
@@ -49,7 +49,29 @@ public class Cell
     /// d enum. Renseigne pour un ennemi cree ensuite, qui n a PAS de valeur d enum
     /// propre — la plage CellContent.Enemy_* (10 a 19) etant pleine.
     /// </summary>
-    public string EnemyId { get; set; }
+    public string EnemyId
+    {
+        get => _enemyId;
+
+        // ─── POURQUOI CE SETTER NORMALISE (chantier ⑥ 6f) ───
+        //
+        // « Pas d identifiant » doit s ecrire d UNE seule facon. Il s en ecrivait
+        // deux : null, pose par le setter de Content et par EnemyRef(CellContent), et
+        // la chaine VIDE, parce que SpawnEntry.enemyId vaut "" — un champ texte
+        // d inspecteur Unity n est jamais null, il est vide.
+        //
+        // Les deux se lisent pareil a l oeil et par HasId, mais "" == null est FAUX.
+        // La sauvegarde a rendu la difference visible : la case restauree portait ""
+        // (venu de la table de spawn), l ennemi en scene portait null (venu de la
+        // conversion implicite depuis CellContent), la reconciliation concluait
+        // « ce n est pas le meme ennemi » et detruisait tous les ennemis vivants.
+        //
+        // Normaliser ici plutot que comparer prudemment partout : il y a un seul
+        // setter, il y aura beaucoup de comparaisons.
+        set => _enemyId = string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    private string _enemyId;
 
     /// <summary>
     /// Designation complete de l ennemi de cette case : identifiant si elle en a un,
@@ -200,6 +222,23 @@ public class Cell
         if (State == CellState.Hidden) State = CellState.Flagged;
         else if (State == CellState.Flagged) State = CellState.Hidden;
     }
+
+    /// <summary>
+    /// Repose l etat de cette case tel qu il a ete sauvegarde. RESERVE A LA
+    /// SAUVEGARDE (chantier ⑥ 6b).
+    ///
+    /// ─── POURQUOI UNE METHODE A PART ───
+    ///
+    /// State a volontairement un setter prive : on ne change l etat d une case que
+    /// par Reveal, ForceReveal ou ToggleFlag, qui portent chacun une regle — on ne
+    /// revele pas une case drapeautee, par exemple. Une restauration n a pas a
+    /// repasser par ces regles : elle REPOSE un etat deja valide, et le faire via
+    /// ToggleFlag demanderait de deviner combien de bascules appliquer.
+    ///
+    /// Ne pas s en servir pour autre chose : contourner les regles ailleurs ferait
+    /// exactement le genre de bug que le setter prive evite.
+    /// </summary>
+    public void RestoreSavedState(CellState state) => State = state;
 
     public void Reset()
     {

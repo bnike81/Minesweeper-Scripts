@@ -131,7 +131,7 @@ public class ForestCellView : CellViewBase, ITreeLayer
             default:
                 HideNumber();
                 HideIcon();
-                SpawnEnemyInstance(_cell.Content);
+                SpawnEnemyInstance(_cell.Enemy);   // 6f : Enemy, pas Content
                 break;
         }
     }
@@ -140,9 +140,41 @@ public class ForestCellView : CellViewBase, ITreeLayer
     // Spawn Ennemi
     // =========================================================================
 
-    private void SpawnEnemyInstance(CellContent enemyType)
+    /// <summary>
+    /// Fait apparaitre l ennemi de cette case, s il n y est pas deja.
+    ///
+    /// ─── 6f : LE PARAMETRE EST UN EnemyRef, PLUS UN CellContent ───
+    ///
+    /// La signature prenait une valeur d enum, donc l IDENTIFIANT de la case etait
+    /// perdu en route : l ennemi en scene naissait avec un identifiant null quelle
+    /// que soit sa case. Inoffensif tant que tous les ennemis avaient une valeur
+    /// d enum — et c est tout l objet du chantier ④ que ce ne soit plus vrai.
+    ///
+    /// La conversion depuis CellContent reste implicite, donc tout appel ecrit
+    /// avant continue de compiler.
+    /// </summary>
+    private void SpawnEnemyInstance(EnemyRef enemyRef)
     {
-        if (_enemyInstance != null) return;
+        // ─── 6f, CORRIGE EN 6g : UNE REFERENCE PEUT ETRE PERIMEE ───
+        //
+        // « J ai deja un ennemi » etait teste par « != null ». C est faux quand
+        // l objet vient d etre detruit : Unity differe Destroy a la fin de l image,
+        // donc la reference n est pas encore nulle, la vue refusait de recreer, et
+        // la case restait reclamee par la donnee sans personne dessus. C est le bug
+        // du chargement de sauvegarde.
+        //
+        // La 6f relachait AUSSI la reference quand l ennemi n etait plus sur cette
+        // case. C etait une erreur : un ennemi qui s est deplace existe toujours, et
+        // le recreer ici en fait un CLONE — c est ce qui est arrive en combat, ou un
+        // ennemi reapparaissait sur sa case de revelation. Un ennemi vivant, meme
+        // parti ailleurs, est donc une raison de ne rien faire, comme avant la 6f.
+        //
+        // Seule une reference DEPEUPLEE est relachee.
+        if (_enemyInstance != null)
+        {
+            if (!_enemyInstance.IsDespawned) return;
+            _enemyInstance = null;
+        }
 
         // Anti-doublon : ne pas créer d ennemi si un ennemi vivant occupe déjà
         // cette case. En arène, SyncEnemyContents re-marque la case d un ennemi qui
@@ -150,19 +182,21 @@ public class ForestCellView : CellViewBase, ITreeLayer
         // de stage/config) puis rafraîchit les vues ; sans cette garde, ShowRevealed
         // ferait apparaître un clone à chaque fois. En aventure, aucun ennemi n est
         // déjà là au premier dévoilement : la garde n y change rien.
-        if (_cell != null)
-        {
-            foreach (var other in EnemyInstance.All)
-            {
-                if (other == null || other.IsDead) continue;
-                if (other.GridX == _cell.X && other.GridY == _cell.Y) return;
-            }
-        }
+        //
+        // 6g2 : la question est posee a EnemyInstance.AliveAt, seul arbitre — ce
+        // balayage existait en quatre copies qui ne disaient pas tout a fait la meme
+        // chose. Les ennemis morts ET depeuples y sont ignores : un ennemi detruit
+        // reste dans la liste jusqu a la fin de l image, et le compter bloquait la
+        // recreation legitime au chargement d une sauvegarde.
+        // 6h1 : la couche de CETTE grille, pas la couche active — cette vue peut se
+        // rafraichir alors que le joueur est en grotte.
+        if (_cell != null && EnemyInstance.AliveAt(_cell.X, _cell.Y, GridLayer.Surface) != null) return;
 
-        //Debug.Log("[ForestCellView] SpawnEnemy: " + enemyType);
+        //Debug.Log("[ForestCellView] SpawnEnemy: " + enemyRef);
 
-        var db = EnemyDatabase.Instance;
-        var data = db?.Get(enemyType);
+        // 6f : resolution par EnemyStats — identifiant d abord, valeur d enum
+        // ensuite — et non plus par la seule valeur d enum.
+        var data = EnemyStats.DataOf(enemyRef);
 
 
 
@@ -185,7 +219,7 @@ public class ForestCellView : CellViewBase, ITreeLayer
 
         _enemyInstance = go.GetComponent<EnemyInstance>();
         if (_enemyInstance == null) _enemyInstance = go.AddComponent<EnemyInstance>();
-        _enemyInstance.Initialize(enemyType, _cell.X, _cell.Y);
+        _enemyInstance.Initialize(enemyRef, _cell.X, _cell.Y, GridLayer.Surface);   // 6f : l identifiant suit
     }
 
     // =========================================================================

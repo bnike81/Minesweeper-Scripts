@@ -19,7 +19,7 @@ using System.Collections.Generic;
 /// JOUR 12 : migration API FSM-first (BeginMove/EndMove/BeginCalc/EndCalc).
 /// Les setters legacy restent valides pour les resets massifs et le proxy.
 /// </summary>
-public class HeroController : MonoBehaviour
+public class HeroController : MonoBehaviour, ISaveable
 {
     public static HeroController Instance { get; private set; }
 
@@ -190,12 +190,14 @@ public class HeroController : MonoBehaviour
     {
         EventBus.Subscribe<OnGridGenerated>(OnGridGen);
         EventBus.Subscribe<OnFirstClick>(OnFirstClick);
+        SaveSystem.Register(this);              // chantier 6b
     }
 
     private void OnDisable()
     {
         EventBus.Unsubscribe<OnGridGenerated>(OnGridGen);
         EventBus.Unsubscribe<OnFirstClick>(OnFirstClick);
+        SaveSystem.Unregister(this);            // chantier 6b
     }
 
     private void OnGridGen(OnGridGenerated e)
@@ -1475,6 +1477,130 @@ public class HeroController : MonoBehaviour
     {
         Vector2Int.up, Vector2Int.down, Vector2Int.left, Vector2Int.right
     };
+
+    // =========================================================================
+    // Sauvegarde de la POSITION du heros (chantier 6b)
+    // =========================================================================
+    //
+    // ─── POURQUOI ICI, ET PAS AVEC LES STATS ───
+    //
+    // PlayerStats porte ce que le heros EST (PV, XP, niveau), ce composant porte ou
+    // il SE TROUVE. Deux morceaux separes, parce qu ils ne dependent pas des memes
+    // choses : les stats ne dependent de rien (rang 0), la position n a de sens
+    // qu une fois la grille restauree (rang 20).
+    //
+    // Sans elle, un chargement ne ressemble pas a un chargement : la grille revient
+    // mais le heros reste la ou il etait, souvent sur une case qui n a plus le meme
+    // contenu.
+    //
+    // ─── CE QUI N EST PAS SAUVEGARDE, VOLONTAIREMENT ───
+    //
+    // Ni la phase de la machine a etats, ni le deplacement en cours, ni les
+    // coroutines. Une sauvegarde se fait a l arret — au lit, a un changement de zone,
+    // jamais en plein combat (voir le plan du chantier). Restaurer un heros au milieu
+    // d un saut ou d une attaque demanderait de rejouer une animation interrompue,
+    // pour aucun gain.
+
+    /// <summary>Position du heros, telle qu elle est ecrite dans le fichier.</summary>
+    [System.Serializable]
+    public class HeroSave
+    {
+        public int gridX;
+        public int gridY;
+        public bool hasAppeared;
+
+        /// <summary>
+        /// Couche ou se trouvait le heros (GridLayer), ajoutee en 6h1.
+        ///
+        /// Sans elle, une sauvegarde faite en grotte reposait le heros aux memes
+        /// coordonnees sur la SURFACE, parce qu une grotte a la meme largeur et donc
+        /// les memes coordonnees — c est-a-dire, le plus souvent, dans une montagne
+        /// ou dans le vide.
+        ///
+        /// La 6h1 ne CHANGE pas de zone : c est le role du morceau world.zone de la
+        /// 6h3. Elle refuse simplement de poser le heros sur la mauvaise couche, et
+        /// le dit. Une fois la 6h3 en place, la zone sera deja la bonne quand ce
+        /// morceau-ci se restaurera (rang 12 avant rang 20) et le refus ne se
+        /// declenchera plus.
+        /// </summary>
+        public int layer = (int)GridLayer.Surface;
+    }
+
+    public string SaveId => "hero.position";
+
+    /// <summary>20 : apres le monde, qui doit exister pour que la case ait un sens.</summary>
+    public int RestoreOrder => 20;
+
+    public object CaptureState() => new HeroSave
+    {
+        gridX = _gridPos.x,
+        gridY = _gridPos.y,
+        hasAppeared = _state != null && _state.HasAppeared,
+        layer = (int)ActiveGrid.Layer           // 6h1
+    };
+
+    public void RestoreState(SaveState state)
+    {
+        if (state.IsEmpty) return;
+
+        var d = state.As<HeroSave>();
+
+        // Le heros n etait pas encore apparu quand la partie a ete sauvegardee : ne
+        // pas le teleporter sur la case (0,0), le laisser attendre son premier clic.
+        if (!d.hasAppeared) return;
+
+        var pos = new Vector2Int(d.gridX, d.gridY);
+
+        // ─── 6h1 : NE PAS POSER LE HEROS SUR LA MAUVAISE COUCHE ───
+        //
+        // Une grotte a les memes coordonnees que la surface. Reposer le heros en
+        // (12,40) alors que la sauvegarde parlait d une grotte, c est le mettre dans
+        // une montagne ou dans le vide, sans moyen de revenir.
+        //
+        // Changer de zone ne se fait pas ici : c est le morceau world.zone (6h3),
+        // restaure au rang 12, donc AVANT celui-ci. Quand il sera la, la couche
+        // concordera et ce refus ne se declenchera plus. En attendant, mieux vaut un
+        // heros qui n a pas bouge qu un heros hors du monde.
+        var savedLayer = (GridLayer)d.layer;
+        if (savedLayer != ActiveGrid.Layer)
+        {
+            Debug.LogWarning(
+                $"[Save] hero.position : sauvegarde faite sur la couche {savedLayer}, " +
+                $"la couche active est {ActiveGrid.Layer}. Position inchangee — le " +
+                $"changement de zone viendra du morceau world.zone (chantier ⑥ 6h3).");
+            return;
+        }
+
+        // Garde-fou : une case hors grille mettrait le heros hors du monde, sans
+        // aucun moyen de revenir. Peut arriver avec une sauvegarde faite sur une
+        // grille plus grande, ou un fichier modifie a la main.
+        var grid = ActiveGrid.Current;
+        if (grid != null && !grid.IsInBounds(pos.x, pos.y))
+        {
+            Debug.LogWarning($"[Save] hero.position : case ({pos.x},{pos.y}) hors de la " +
+                             $"grille restauree. Position inchangee.");
+            return;
+        }
+
+        SetGridPosition(pos);                 // passe par le point unique (chantier 3c)
+        transform.position = GridToWorld(pos);
+
+        // Couper un eventuel deplacement en cours : le heros vient d etre deplace
+        // d autorite, une interpolation encore active le ferait glisser vers l ancienne
+        // destination.
+        // Couper un eventuel deplacement en cours. StopAllCoroutines est brutal, et
+        // c est voulu : le heros vient d etre deplace d autorite, donc une
+        // interpolation encore vivante le ferait glisser vers l ancienne destination,
+        // en ecrivant au passage une position de grille obsolete.
+        StopAllCoroutines();
+        if (_state != null)
+        {
+            _state.IsMoving = false;
+            _state.HasAppeared = true;        // bascule NotAppeared -> Idle si besoin
+        }
+
+        Debug.Log($"[Save] hero.position restauree : ({pos.x},{pos.y}).");
+    }
 }
 
 // ---- Structures ----
@@ -1491,4 +1617,5 @@ public struct HeroANode
     public Vector2Int Pos;
     public float F;
     public HeroANode(Vector2Int p, float f) { Pos = p; F = f; }
+
 }

@@ -13,6 +13,30 @@ public class GroundItem : MonoBehaviour
     // Proprietes publiques pour HeroController
     public ItemData ItemData => _itemData;
     public int Quantity => _quantity;
+
+    // ─── Expose pour la sauvegarde (chantier 6d) ─────────────────────────────
+    //
+    // Lecture seule. La sauvegarde a besoin de savoir OU est l objet et s il vient
+    // du butin ou de la generation :
+    //
+    //   - la CASE, pas la position monde : l objet oscille (GroundItemBobManager),
+    //     donc sa position a l instant de la sauvegarde est une frame d animation,
+    //     pas une donnee. On recalcule la position au chargement.
+    //
+    //   - IsFixed : un objet FIXE est pose par la generation ou un secteur, pas par
+    //     le butin. Le sauvegarder le dupliquerait, puisque son createur le reposera.
+
+    /// <summary>Colonne de la case qui porte cet objet.</summary>
+    public int GridX => _gridX;
+
+    /// <summary>Ligne de la case qui porte cet objet.</summary>
+    public int GridY => _gridY;
+
+    /// <summary>Calque de grille sur lequel cet objet se trouve.</summary>
+    public GridLayer Layer => _layer;
+
+    /// <summary>Pose par la generation (vrai) ou lache en butin (faux) ?</summary>
+    public bool IsFixed => _fixed;
     private bool _collected = false;
 
     [SerializeField] private float _bobAmplitude = 0.05f;

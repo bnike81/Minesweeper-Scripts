@@ -6,7 +6,7 @@ using UnityEngine.InputSystem;
 /// Compatible nouveau Input System Unity.
 /// Attach sur la Main Camera.
 /// </summary>
-public class CameraController : MonoBehaviour
+public class CameraController : MonoBehaviour, ISaveable
 {
     public static CameraController Instance { get; private set; }
 
@@ -47,12 +47,14 @@ public class CameraController : MonoBehaviour
     {
         EventBus.Subscribe<OnGridGenerated>(OnGridGenerated);
         EventBus.Subscribe<OnGridExtended>(OnGridExtended);
+        SaveSystem.Register(this);              // chantier 6b
     }
 
     private void OnDisable()
     {
         EventBus.Unsubscribe<OnGridGenerated>(OnGridGenerated);
         EventBus.Unsubscribe<OnGridExtended>(OnGridExtended);
+        SaveSystem.Unregister(this);            // chantier 6b
     }
 
     private void Update()
@@ -197,4 +199,74 @@ public class CameraController : MonoBehaviour
         var gm = ActiveGrid.Current;
         return gm != null ? gm.CellStep : GridGeometry.CellStep;
     }
+
+    // =========================================================================
+    // Sauvegarde du DEFILEMENT (chantier 6b)
+    // =========================================================================
+    //
+    // ─── POURQUOI LA CAMERA FAIT PARTIE DE « OU ON EN ETAIT » ───
+    //
+    // La grille de ce jeu grandit vers le haut et se parcourt en defilant. Retrouver
+    // sa grille et son heros mais la camera revenue en bas, c est devoir se
+    // repositionner a la main a chaque chargement — et sur une grande grille, c est
+    // ne plus savoir ou on etait.
+    //
+    // ─── CE QU ON ECRIT : UNE SEULE VALEUR ───
+    //
+    // Tout le defilement tient dans _targetPosition.y. Le reste se recalcule :
+    // _minY et _maxY viennent de la taille de la grille, _halfHeight de la camera,
+    // et le lissage n est qu une interpolation en cours. Sauvegarder ces champs
+    // figerait des valeurs qui doivent suivre la grille restauree.
+    //
+    // ─── RANG 30, APRES LE MONDE ET LE HEROS ───
+    //
+    // Les bornes de defilement dependent de la HAUTEUR de la grille, qui vient
+    // d etre restauree. On les recalcule donc ici avant de defiler, sinon un
+    // ScrollTo serait borne par les limites de l ancienne grille — typiquement
+    // ramene vers le bas si la sauvegarde venait d un niveau plus haut.
+
+    /// <summary>Etat du defilement, tel qu il est ecrit dans le fichier.</summary>
+    [System.Serializable]
+    public class CameraSave
+    {
+        public float targetY;
+    }
+
+    public string SaveId => "world.camera";
+
+    /// <summary>30 : apres le monde et le heros, dont depend le calcul des bornes.</summary>
+    public int RestoreOrder => 30;
+
+    public object CaptureState() => new CameraSave { targetY = _targetPosition.y };
+
+    public void RestoreState(SaveState state)
+    {
+        if (state.IsEmpty) return;
+
+        var d = state.As<CameraSave>();
+
+        // Recalculer les bornes sur la grille RESTAUREE avant de defiler : ScrollTo
+        // borne entre _minY et _maxY, qui seraient encore ceux d avant le chargement.
+        RecomputeLimits();
+
+        // instant : true — un chargement n a pas a s accompagner d un glissement de
+        // camera depuis l endroit ou on etait juste avant.
+        ScrollTo(d.targetY, true);
+
+        Debug.Log($"[Save] world.camera restauree : y = {d.targetY:0.##}.");
+    }
+
+    /// <summary>
+    /// Recalcule les bornes de defilement sur la grille actuelle. Utile apres une
+    /// restauration, ou la hauteur de grille a pu changer sans qu aucun
+    /// OnGridGenerated ni OnGridExtended ait ete publie.
+    /// </summary>
+    public void RecomputeLimits()
+    {
+        var gm = GridManager.Instance;
+        if (gm == null) return;
+        UpdateCameraHalfSize();
+        ComputeLimits(gm.Width, gm.Height);
+    }
+
 }

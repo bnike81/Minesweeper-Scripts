@@ -443,16 +443,33 @@ public class EnemyRoamingSystem : MonoBehaviour
         int newX = oldX + chosen.dx;
         int newY = oldY + chosen.dy;
 
-        // ── Option B : deleguer le swap de contenu a la grille active ──
-        gm.MoveEnemyOnGrid(oldX, oldY, newX, newY);
+        // ── 6g2 : l objet d abord, la donnee ensuite ──
+        //
+        // L ordre etait inverse : la grille bougeait, PUIS on cherchait l ennemi a
+        // ses anciennes coordonnees pour le suivre. Entre les deux, la case
+        // d arrivee portait un ennemi que personne ne reclamait — et si elle etait
+        // revelee, son rafraichissement y creait un clone. La fenetre ne s ouvrait
+        // presque jamais ici, parce qu une ronde mene le plus souvent sur une case
+        // encore cachee, mais elle etait la. Le combat, lui, se joue entre cases
+        // revelees : c est la qu elle a fini par se voir.
+        //
+        // On cherche donc l ennemi AVANT de toucher la grille, et MoveOnGrid fait
+        // les deux dans le bon ordre.
+        // 6h1 : la ronde travaille sur la grille ACTIVE, donc sa couche est la bonne.
+        var ei = EnemyInstance.AliveAt(oldX, oldY, ActiveGrid.Layer);
+
+        if (ei != null)
+        {
+            ei.MoveOnGrid(gm, newX, newY);
+        }
+        else
+        {
+            // Ennemi encore CACHE : aucun objet a deplacer, seule la donnee bouge.
+            gm.MoveEnemyOnGrid(oldX, oldY, newX, newY);
+        }
 
         // Enregistrer le cooldown sur la NOUVELLE position
         _roamCooldowns[(newX, newY)] = _roamCooldownCycles;
-
-        // Pas de SetGridPosition — l'ennemi cache n'a pas d'EnemyInstance.
-        // Si un EnemyInstance existe (ennemi revele qui fait sa ronde), le mettre a jour
-        var ei = FindEnemyInstanceAt(oldX, oldY);
-        if (ei != null) ei.SetGridPosition(newX, newY);
 
         // ── Animation shake feuillage sur la case de DEPART ──
         bool isBear = (content == CellContent.Enemy_Bear);
@@ -466,15 +483,10 @@ public class EnemyRoamingSystem : MonoBehaviour
     /// Cherche un EnemyInstance a une position donnee (pour les rares cas
     /// ou un ennemi revele serait eligible — par securite).
     /// </summary>
-    private EnemyInstance FindEnemyInstanceAt(int x, int y)
-    {
-        foreach (var ei in EnemyInstance.All)
-        {
-            if (ei != null && !ei.IsDead && ei.GridX == x && ei.GridY == y)
-                return ei;
-        }
-        return null;
-    }
+    // FindEnemyInstanceAt a ete SUPPRIMEE en 6g2 : c etait la quatrieme copie du
+    // balayage « un ennemi vivant est-il sur cette case ? », et la seule qui
+    // ignorait les ennemis depeuples. La question a maintenant un seul endroit,
+    // EnemyInstance.AliveAt — meme principe qu EnemyStats au chantier ④.
 
     // =========================================================================
     // SHAKE — POINT D'ENTREE PUBLIC (tir d'arc)

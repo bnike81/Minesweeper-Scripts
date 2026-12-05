@@ -242,4 +242,31 @@ public static class EnemyStats
     /// </summary>
     public static void WarnMissingGridIcon(EnemyRef r)
         => WarnDefault(r, "gridIcon");
+
+    /// <summary>
+    /// Ce que lache cet ennemi en mourant. Jamais null — un tableau vide signifie
+    /// « rien ».
+    ///
+    /// Resolution habituelle : l asset d abord — mais seulement si son interrupteur
+    /// overrideDrops est coche — les defauts ensuite. L interrupteur est ce qui
+    /// permet de dire « cet ennemi ne lache rien » sans que ce soit confondu avec
+    /// « champ non rempli ».
+    ///
+    /// ─── NON BRANCHE AUJOURD HUI ───
+    ///
+    /// LootSystem.RollEnemyDrop, seul consommateur de cette methode, n a AUCUN
+    /// appelant : les ennemis ne lachent rien en jeu. Les donnees sont pretes, le
+    /// branchement est une decision de jeu qui reste a prendre.
+    /// </summary>
+    public static EnemyDropEntry[] Drops(EnemyRef r)
+    {
+        var d = Data(r);
+        if (d != null && d.overrideDrops)
+            return d.drops ?? System.Array.Empty<EnemyDropEntry>();
+
+        var def = EnemyDefaults.Get(r);
+        if (def.HasValue && def.Value.Drops != null) return def.Value.Drops;
+
+        return System.Array.Empty<EnemyDropEntry>();
+    }
 }

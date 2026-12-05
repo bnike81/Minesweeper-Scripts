@@ -82,6 +82,57 @@ public class WorldObject : MonoBehaviour
 
     // -------------------------------------------------------------------------
 
+    // =========================================================================
+    // Resynchronisation apres un chargement (chantier 6c)
+    // =========================================================================
+    //
+    // ─── LE BUG QUE CECI CORRIGE ───
+    //
+    // _revealed est un verrou A SENS UNIQUE : il passe de faux a vrai quand la case
+    // est revelee, et RIEN ne le remet a faux. Logique en jeu — on ne « re-cache »
+    // pas une case decouverte — mais faux apres un chargement : un objet decouvert
+    // ENTRE la sauvegarde et le chargement restait visible sur une case redevenue
+    // cachee. Maisons, campements, marchands et fermes passent tous par ce
+    // composant, donc tous etaient concernes.
+    //
+    // La restauration appelle donc ResyncAll, qui relit la case et applique la
+    // visibilite DANS LES DEUX SENS.
+
+    /// <summary>
+    /// Relit l etat de la case et aligne la visibilite dessus, re-masquage compris.
+    /// A n appeler qu apres une restauration : en jeu normal, le verrou a sens unique
+    /// est le comportement voulu.
+    /// </summary>
+    public void ResyncVisibility()
+    {
+        if (_alwaysVisible) return;
+        if (!_initialized) return;
+
+        var cell = ActiveGrid.Current?.GetCell(_gridX, _gridY);
+        bool shouldShow = cell != null && cell.IsRevealed;
+
+        _revealed = shouldShow;
+        ApplyVisibility(shouldShow);
+    }
+
+    /// <summary>
+    /// Realigne TOUS les objets de monde sur l etat des cases. Appele une fois par
+    /// chargement, d ou le FindObjectsOfType : ces objets n ont pas de registre, et
+    /// un balayage par chargement est sans consequence.
+    /// </summary>
+    public static int ResyncAll()
+    {
+        var all = Object.FindObjectsOfType<WorldObject>(true);
+        int n = 0;
+        for (int i = 0; i < all.Length; i++)
+        {
+            if (all[i] == null) continue;
+            all[i].ResyncVisibility();
+            n++;
+        }
+        return n;
+    }
+
     private void ApplyVisibility(bool visible)
     {
         foreach (var sr in _renderers)

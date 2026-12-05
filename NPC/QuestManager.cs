@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using System.Collections.Generic;
 
 /// <summary>
@@ -50,6 +50,14 @@ public class QuestManager : MonoBehaviour
         _questStarted = false;
         _questComplete = false;
         _shepherdTalkedTo = false;
+
+        // Chantier ⑤ reduit : le nombre de moutons ARRIVES a la ferme vit dans un
+        // static de SheepBehaviour et n etait remis a zero nulle part. Sans cette
+        // ligne, relancer une partie dans la meme session laissait les dialogues
+        // d arrivee epuises et pouvait declencher celui du dernier mouton sur le
+        // premier ramene. Deux compteurs de la meme quete, ils se remettent a zero
+        // ensemble.
+        SheepBehaviour.ResetArrived();
     }
 
     // --- Interactions --------------------------------------------------------

@@ -79,6 +79,16 @@ public static class EnemyDefaults
 
         /// <summary>Degats subis par le heros a la REVELATION de la case, en COEURS.</summary>
         public int DamageOnRevealHearts;
+
+        /// <summary>
+        /// Butin par defaut de cet ennemi, ou null s il ne lache rien.
+        ///
+        /// NON BRANCHE : LootSystem.RollEnemyDrop n a aucun appelant, donc ces
+        /// valeurs ne produisent rien en jeu. Elles sont conservees parce qu elles
+        /// portent une intention de reglage reelle — elles etaient dans six champs
+        /// serialises de LootSystem — et serviront le jour ou le butin sera branche.
+        /// </summary>
+        public EnemyDropEntry[] Drops;
     }
 
     // =========================================================================
@@ -90,10 +100,14 @@ public static class EnemyDefaults
 
     private static readonly Entry[] _entries =
     {
-        E("enemy.loup",          CellContent.Enemy_Wolf,         "Loup",          2, 1, 10,   5, 1),
-        E("enemy.ours",          CellContent.Enemy_Bear,         "Ours",          6, 2, 30,  12, 2),
-        E("enemy.mercenaire",    CellContent.Enemy_Mercenary,    "Mercenaire",    3, 1, 10,   7, 1),
-        E("enemy.bandit_epee",   CellContent.Enemy_BanditSword,  "Bandit",        3, 1, 20,   7, 1),
+        E("enemy.loup",          CellContent.Enemy_Wolf,         "Loup",          2, 1, 10,   5, 1,
+          new[] { Drop(ItemID.SteackCru, 0.50f, 1), Drop(ItemID.PeauAnimal, 0.15f, 1) }),
+        E("enemy.ours",          CellContent.Enemy_Bear,         "Ours",          6, 2, 30,  12, 2,
+          new[] { Drop(ItemID.SteackCru, 0.65f, 1), Drop(ItemID.PeauAnimal, 0.25f, 1) }),
+        E("enemy.mercenaire",    CellContent.Enemy_Mercenary,    "Mercenaire",    3, 1, 10,   7, 1,
+          new[] { Drop(ItemID.PieceOr, 0.70f, 2) }),
+        E("enemy.bandit_epee",   CellContent.Enemy_BanditSword,  "Bandit",        3, 1, 20,   7, 1,
+          new[] { Drop(ItemID.PieceOr, 0.50f, 1) }),
         E("enemy.bandit_archer", CellContent.Enemy_BanditArcher, "Archer",        2, 1, 25,   8, 1),
 
         // Le Crabe manquait au switch des noms -> « Ennemi ». Reproduit tel quel.
@@ -112,8 +126,19 @@ public static class EnemyDefaults
         E("enemy.boss",          CellContent.Enemy_Boss,         "Ennemi",        2, 1, 10, 100, 3),
     };
 
+    /// <summary>Raccourci de lecture pour la table de butin ci-dessus.</summary>
+    private static EnemyDropEntry Drop(ItemID item, float chance, int qty)
+        => new EnemyDropEntry
+        {
+            item = item,
+            chance = chance,
+            minQuantity = qty,
+            maxQuantity = qty
+        };
+
     private static Entry E(string id, CellContent type, string name,
-                           int hp, int atk, int xpKill, int xpReveal, int dmgReveal)
+                           int hp, int atk, int xpKill, int xpReveal, int dmgReveal,
+                           EnemyDropEntry[] drops = null)
         => new Entry
         {
             Id = id,
@@ -123,7 +148,8 @@ public static class EnemyDefaults
             AttackHearts = atk,
             XpOnKill = xpKill,
             XpOnReveal = xpReveal,
-            DamageOnRevealHearts = dmgReveal
+            DamageOnRevealHearts = dmgReveal,
+            Drops = drops
         };
 
     // =========================================================================

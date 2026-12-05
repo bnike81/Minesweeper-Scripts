@@ -154,7 +154,7 @@ public class UndergroundCellView : MonoBehaviour, IPointerClickHandler
 
         if (isEnemy && !_enemySpawned)
         {
-            SpawnEnemyInstance(_cell.Content);
+            SpawnEnemyInstance(_cell.Enemy);
         }
         else if (_cell.Content == CellContent.Empty && _enemyInstance != null)
         {
@@ -192,10 +192,24 @@ public class UndergroundCellView : MonoBehaviour, IPointerClickHandler
 
     // ── Spawn ennemi ──────────────────────────────────────────────────────────
 
-    private void SpawnEnemyInstance(CellContent enemyType)
+    // Chantier ④ 4e : EnemyRef et non CellContent, pour transporter l identifiant
+    // texte des ennemis qui n ont pas de valeur d enum propre. La conversion
+    // implicite depuis CellContent garde les anciens appels valides.
+    private void SpawnEnemyInstance(EnemyRef enemyType)
     {
+        // ─── 6g2 : CETTE VUE N AVAIT AUCUNE GARDE ANTI-DOUBLON ───
+        //
+        // Elle ne tenait que sur le verrou _enemySpawned, qui est propre a CETTE
+        // case et vaut false sur une case qui n a jamais porte d ennemi. Un ennemi
+        // qui s y DEPLACE y faisait donc naitre un clone. Les vues de surface
+        // avaient la garde, celle-ci non.
+        // 6h1 : GridLayer.Underground — sans cette precision, un ennemi de surface
+        // DESACTIVE (SceneLoader ne les detruit pas) aux memes coordonnees faisait
+        // croire que la case etait occupee, et l ennemi de grotte etait refuse.
+        if (_cell != null && EnemyInstance.AliveAt(_cell.X, _cell.Y, GridLayer.Underground) != null) return;
+
         var db = EnemyDatabase.Instance;
-        var data = db?.Get(enemyType);
+        var data = EnemyStats.DataOf(enemyType);   // 4e : identifiant d abord
         if (data?.prefab == null) return;
 
         var ug = UndergroundGrid.Instance;
@@ -232,7 +246,7 @@ public class UndergroundCellView : MonoBehaviour, IPointerClickHandler
 
         var enemy = go.GetComponent<EnemyInstance>();
         if (enemy != null)
-            enemy.Initialize(enemyType, _cell.X, _cell.Y);
+            enemy.Initialize(enemyType, _cell.X, _cell.Y, GridLayer.Underground);   // 6h1
 
         var sr = go.GetComponent<SpriteRenderer>()
               ?? go.GetComponentInChildren<SpriteRenderer>();

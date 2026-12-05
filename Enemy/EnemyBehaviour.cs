@@ -753,8 +753,27 @@ public class EnemyBehaviour : MonoBehaviour
         }
         transform.position = to;
 
-        // Mettre a jour la position grille
-        _ei.SetGridPosition(bestCell.x, bestCell.y);
+        // ─── 6g : LA DONNEE DOIT SUIVRE L OBJET ───
+        //
+        // Cette methode ne deplacait que l EnemyInstance. La case de depart gardait
+        // donc « ennemi » a vie, et plus rien ne l en delogeait : a la mort, c est la
+        // case d ARRIVEE qu on vide (EnemyInstance.Die appelle OnEnemyDefeated avec
+        // les coordonnees courantes). L ennemi reapparaissait donc sur la case ou il
+        // avait ete revele la premiere fois, et cette case restait infranchissable et
+        // faussait les chiffres d adjacence autour.
+        //
+        // L arene vivait avec ca grace a ArenaGrid.SyncEnemyContents, qui realigne le
+        // contenu des cases sur les ennemis vivants a chaque changement — d ou son
+        // commentaire qui decrit exactement ce defaut. L aventure n a pas de
+        // rattrapage equivalent, donc on corrige a la source.
+        //
+        // 6g2 : un seul appel, qui fait les deux dans le bon ordre. La 6g appelait
+        // la grille puis SetGridPosition : entre les deux, la case d arrivee portait
+        // un ennemi que personne ne reclamait, et la vue en creait un clone.
+        // MoveOnGrid fait voyager Content ET EnemyId, vide la case de depart,
+        // recalcule les adjacences et rafraichit les deux voisinages.
+        // En arene l implementation de la grille est vide, donc rien n y change.
+        _ei.MoveOnGrid(grid, bestCell.x, bestCell.y);
 
         Debug.Log($"<color=#FF8800>[EnemyBeh]</color> {_ei.EnemyType} " +
                   $"deplace vers ({bestCell.x},{bestCell.y})");
@@ -1011,7 +1030,10 @@ public class EnemyBehaviour : MonoBehaviour
             yield return null;
         }
         transform.position = to;
-        _ei.SetGridPosition(cell.x, cell.y);
+
+        // 6g2 : voir MoveTowardHero. Ce chemin sert aux ennemis a distance et aux
+        // volants ; il laissait la meme case fantome derriere lui.
+        _ei.MoveOnGrid(grid, cell.x, cell.y);
     }
 
     // =========================================================================

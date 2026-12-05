@@ -160,16 +160,36 @@ public class EnemyDatabase : ScriptableObject
                                $"Seule la premiere entree sera jointe par Get(string).");
             }
 
-            if (!seenTypes.Add(e.enemyType))
+            // CellContent.Enemy est PARTAGE par tous les ennemis definis par
+            // identifiant texte (chantier ④ 4e) : un doublon y est normal, et ce
+            // serait une erreur de le signaler. En revanche une entree en
+            // CellContent.Enemy SANS identifiant est inutilisable — rien ne pourrait
+            // la distinguer des autres.
+            if (e.enemyType == CellContent.Enemy)
+            {
+                if (string.IsNullOrWhiteSpace(e.id))
+                    Debug.LogError($"[EnemyDatabase] '{e.displayName}' est en " +
+                                   $"CellContent.Enemy sans identifiant : INUTILISABLE. " +
+                                   $"CellContent.Enemy ne dit que « un ennemi », c'est " +
+                                   $"l'identifiant qui dit lequel.");
+            }
+            else if (!seenTypes.Add(e.enemyType))
+            {
                 Debug.LogError($"[EnemyDatabase] Valeur d'enum DUPLIQUEE : {e.enemyType}. " +
                                $"Get(CellContent) renverra la premiere entree.");
+            }
         }
 
         // Quels ennemis du jeu n'ont AUCUNE entree ?
+        //
+        // CellContent.Enemy est exclu : ce n'est pas un ennemi, c'est « un ennemi
+        // designe par identifiant ». Ne pas avoir d'entree pour cette valeur est
+        // l'etat normal tant qu'on n'a pas cree d'ennemi par identifiant.
         var manquants = new System.Collections.Generic.List<string>();
         foreach (CellContent c in System.Enum.GetValues(typeof(CellContent)))
         {
             if (!CellContentRules.IsEnemy(c)) continue;
+            if (c == CellContent.Enemy) continue;
             if (!seenTypes.Contains(c)) manquants.Add(c.ToString());
         }
 
@@ -285,6 +305,24 @@ public class EnemyData
              "infligeait 1.")]
     public int damageOnReveal = 0;
 
+    [Header("Butin (chantier ④ 4f)")]
+    [Tooltip("COCHER pour que la liste ci-dessous remplace la table de butin par defaut " +
+             "d EnemyDefaults.\n\n" +
+             "Meme raison que l interrupteur de decouverte : un asset enregistre avant " +
+             "l existence de ce champ se relit forcement a « faux », donc a « ne pas " +
+             "remplacer ». Et cocher avec une liste VIDE est une facon explicite de dire " +
+             "« cet ennemi ne lache rien », que l on ne pourrait pas distinguer d un champ " +
+             "oublie si l interrupteur n existait pas.")]
+    public bool overrideDrops = false;
+
+    [Tooltip("Ce que lache cet ennemi en mourant. Lu seulement si l interrupteur ci-dessus " +
+             "est coche.\n\n" +
+             "ATTENTION : le butin d ennemi n est PAS BRANCHE aujourd hui. " +
+             "LootSystem.RollEnemyDrop n a aucun appelant — les ennemis ne lachent rien en " +
+             "jeu. Ces donnees sont pretes pour le jour ou on le branchera ; les remplir ne " +
+             "change rien tant que ce n est pas fait.")]
+    public EnemyDropEntry[] drops;
+
     [Header("Taille")]
     [Tooltip("Nombre de cases occupees : 1 (normal), 2 (large), 4 (boss)")]
     [Range(1, 4)] public int cellSize = 1;
@@ -361,4 +399,39 @@ public class EnemyData
     [Header("Icone grille (case non revelee)")]
     [Tooltip("Sprite affiche sur la case avant que l ennemi apparaisse")]
     public Sprite gridIcon;
+}
+
+// ─── Une entree de butin d ennemi (chantier ④ 4f) ────────────────────────────
+
+/// <summary>
+/// Un objet que peut lacher un ennemi, avec sa probabilite et sa quantite.
+///
+/// ─── POURQUOI PAS LootEntry, QUI EXISTE DEJA ───
+///
+/// LootEntry (World/LootTable.cs) a presque la bonne forme, mais son champ chance
+/// porte [Range(0f, 0.5f)] : il est PLAFONNE A 50 %. Or le steak d ours est a 65 %
+/// et les pieces de mercenaire a 70 %. Le reutiliser aurait rogne ces valeurs en
+/// silence des la premiere ouverture de l Inspector — un bug invisible dans le code
+/// et introuvable autrement qu en comparant les chiffres.
+///
+/// Le butin de biome (par case revelee) et le butin d ennemi (par mort) n ont pas
+/// les memes ordres de grandeur ; deux types valent mieux qu une plage elargie qui
+/// laisserait mettre 70 % de chance sur chaque case de foret.
+/// </summary>
+[System.Serializable]
+public class EnemyDropEntry
+{
+    [Tooltip("L objet lache.")]
+    public ItemID item;
+
+    [Tooltip("Probabilite que cet objet tombe, de 0 a 1 (0.5 = une fois sur deux). " +
+             "Chaque entree est tiree independamment : un ennemi peut tout lacher, " +
+             "ou rien.")]
+    [Range(0f, 1f)] public float chance = 0.5f;
+
+    [Tooltip("Quantite minimum si l objet tombe.")]
+    [Min(1)] public int minQuantity = 1;
+
+    [Tooltip("Quantite maximum. Egale au minimum = quantite fixe.")]
+    [Min(1)] public int maxQuantity = 1;
 }

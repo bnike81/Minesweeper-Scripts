@@ -39,7 +39,261 @@ public class EnemyInstance : MonoBehaviour,
         // Pas d effet de bord. La FSM est passive — un observer.
         // Pour tracer un evenement specifique de phase, ajouter ici.
     }
-    private void OnDestroy() { All.Remove(this); }
+    private void OnDestroy() { All.Remove(this); _isDespawned = true; }
+
+    // =========================================================================
+    // Depeuplement (chantier ⑥ 6f)
+    // =========================================================================
+
+    private bool _isDespawned;
+
+    /// <summary>
+    /// Cet ennemi est-il en train de disparaitre ? VRAI des l appel a DespawnNow,
+    /// sans attendre la fin de l image.
+    ///
+    /// ─── POURQUOI CE DRAPEAU EXISTE ───
+    ///
+    /// Unity DIFFERE Destroy a la fin de l image. Entre l appel et cette fin, la
+    /// reference n est pas encore « fausse-nulle » : tout code qui teste
+    /// « != null » voit encore un ennemi bien vivant. Les vues de case s en servent
+    /// pour ne pas creer de doublon ; elles refusaient donc de recreer un ennemi
+    /// qu on venait tout juste de detruire, et la case restait occupee par la donnee
+    /// sans personne dessus. C est le bug de la 6e.
+    ///
+    /// Une reference qui se sait condamnee ferme le trou sans rien devoir a l ordre
+    /// des appels.
+    /// </summary>
+    public bool IsDespawned => _isDespawned;
+
+    /// <summary>
+    /// Retire cet ennemi du jeu MAINTENANT : il quitte EnemyInstance.All et se
+    /// declare depeuple dans la foulee, puis l objet est detruit normalement.
+    ///
+    /// A preferer a Destroy(ei.gameObject) partout ou du code peut relire l etat du
+    /// monde dans la MEME image — c est le cas de la restauration de sauvegarde, qui
+    /// rafraichit les vues juste apres avoir ajuste les ennemis.
+    ///
+    /// Ce n est PAS une mort : aucun butin, aucune XP, aucun evenement de combat.
+    /// Pour tuer un ennemi, c est Die() qu il faut appeler.
+    /// </summary>
+    public void DespawnNow()
+    {
+        if (_isDespawned) return;
+        _isDespawned = true;
+        All.Remove(this);
+        if (gameObject != null) Destroy(gameObject);
+    }
+
+    // =========================================================================
+    // Visible seulement sur sa propre couche (chantier ⑥ 6h1, correctif)
+    // =========================================================================
+    //
+    // ─── LE PROBLEME ───
+    //
+    // Un ennemi de SURFACE est apparu dans une grotte : visible, mobile, attaquable,
+    // et sur une case ou le heros pouvait marcher. Ce dernier point est la preuve
+    // qu il n avait aucune case : UndergroundGrid.IsBlocked bloque toute case qui
+    // porte un ennemi, donc une case franchissable signifie qu aucune donnee de
+    // grotte ne le reclamait. C etait un objet orphelin.
+    //
+    // ─── POURQUOI IL POUVAIT EXISTER ───
+    //
+    // Deux faits se combinent :
+    //
+    //   • Tous les ennemis naissent A LA RACINE de la scene — Instantiate(prefab,
+    //     null) dans les vues de surface, sans parent dans la vue de grotte. Aucun
+    //     n est donc masque par la desactivation d une racine de zone.
+    //
+    //   • SceneLoader masque les ennemis d UNE SEULE passe, au moment de la
+    //     transition (HideType<EnemyInstance>). C est un instantane : tout ennemi
+    //     cree APRES y echappe, pour toujours.
+    //
+    // Un ennemi de surface cree pendant la visite d une grotte n est donc jamais
+    // masque — et comme la scene active est alors celle du sous-sol, il y nait et
+    // s y affiche.
+    //
+    // ─── POURQUOI ON NE CORRIGE PAS LE DECLENCHEUR ───
+    //
+    // Parce qu il y en aura d autres. Le defaut n est pas qu un chemin precis ait
+    // rafraichi une vue de surface au mauvais moment : c est que la visibilite d un
+    // ennemi dependait d un instantane pris par quelqu un d autre, a un instant
+    // donne. Un ennemi sait sur quelle couche il vit depuis la 6h1 ; il peut donc
+    // repondre lui-meme, et a tout moment, de sa propre visibilite.
+    //
+    // ─── L ARENE ET LE PLATEAU NE SONT PAS GERES ICI ───
+    //
+    // Leur couche ne correspond a aucune ZoneScene : l arene se superpose a la
+    // surface. On ne touche donc jamais a leurs ennemis — ils gardent exactement le
+    // comportement qu ils ont aujourd hui.
+
+    private static bool _zoneHookInstalled;
+
+    /// <summary>
+    /// Un SEUL abonnement, statique, pour tous les ennemis. Il ne peut pas vivre
+    /// dans OnEnable/OnDisable : un ennemi qui se desactive lui-meme s y
+    /// desabonnerait, et plus rien ne pourrait le faire revenir.
+    /// </summary>
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    private static void InstallZoneHook()
+    {
+        if (_zoneHookInstalled) return;
+        _zoneHookInstalled = true;
+        EventBus.Subscribe<OnZoneTransitionComplete>(_ => RefreshLayerVisibilityAll());
+    }
+
+    /// <summary>Couche de la zone actuellement AFFICHEE.</summary>
+    private static GridLayer DisplayedLayer()
+    {
+        var sl = SceneLoader.Instance;
+        if (sl == null) return GridLayer.Surface;
+
+        switch (sl.CurrentZone)
+        {
+            case SceneLoader.ZoneScene.Underground: return GridLayer.Underground;
+            case SceneLoader.ZoneScene.Indoor: return GridLayer.Indoor;
+            default: return GridLayer.Surface;
+        }
+    }
+
+    /// <summary>
+    /// Remet chaque ennemi dans l etat que sa couche impose. Appele a la fin de
+    /// chaque transition de zone — donc APRES que SceneLoader a restaure ses objets
+    /// masques, puisqu il publie l evenement en dernier. C est volontaire : cette
+    /// passe a le dernier mot.
+    /// </summary>
+    public static void RefreshLayerVisibilityAll()
+    {
+        for (int i = 0; i < All.Count; i++)
+        {
+            var e = All[i];
+            if (e == null) continue;
+            e.ApplyLayerVisibility();
+        }
+    }
+
+    private static readonly HashSet<string> _strayWarned = new HashSet<string>();
+
+    private void ApplyLayerVisibility()
+    {
+        if (_isDespawned || _isDead) return;
+
+        // Couches sans ZoneScene correspondante : on n y touche pas.
+        if (_layer != GridLayer.Surface &&
+            _layer != GridLayer.Indoor &&
+            _layer != GridLayer.Underground) return;
+
+        var shown = DisplayedLayer();
+        bool show = _layer == shown;
+
+        if (gameObject == null || gameObject.activeSelf == show) return;
+
+        if (!show)
+        {
+            // Un ennemi qu on masque ALORS QU IL VIENT DE NAITRE est l anomalie
+            // elle-meme : on la nomme, une fois par couple couche/type, pour que le
+            // chemin fautif soit identifiable s il se reproduit.
+            string key = _layer + ":" + _enemyType;
+            if (_strayWarned.Add(key))
+                Debug.LogWarning(
+                    $"[EnemyInstance] {Enemy} est sur la couche {_layer} alors que la zone " +
+                    $"affichee est {shown} — masque. S il vient d apparaitre en pleine " +
+                    $"visite d une autre zone, c est qu une vue de {_layer} s est " +
+                    $"rafraichie au mauvais moment. (Message unique pour ce type.)");
+        }
+
+        gameObject.SetActive(show);
+    }
+
+    // =========================================================================
+    // Une case, un ennemi (chantier ⑥ 6g2)
+    // =========================================================================
+
+    /// <summary>
+    /// L ennemi vivant qui occupe cette case, ou null. Arbitre UNIQUE de la question
+    /// « un ennemi est-il deja ici ? ».
+    ///
+    /// ─── POURQUOI UN SEUL ENDROIT ───
+    ///
+    /// Ce balayage existait en QUATRE copies : ForestCellView, BeachCellView,
+    /// UnderGroundCellView et EnemyRoamingSystem.FindEnemyInstanceAt. Trois
+    /// ignoraient les morts, aucune n ignorait les depeuples, et rien ne garantissait
+    /// qu elles restent d accord. Meme lecon que les statistiques d ennemis au
+    /// chantier ④ : une question, une reponse, un endroit.
+    ///
+    /// « Vivant » exclut les morts ET les depeuples : un ennemi detruit reste dans
+    /// All jusqu a la fin de l image, et le compter bloquait la recreation legitime.
+    /// </summary>
+    public static EnemyInstance AliveAt(int x, int y, GridLayer layer, EnemyInstance except = null)
+    {
+        for (int i = 0; i < All.Count; i++)
+        {
+            var e = All[i];
+            if (e == null || e == except) continue;
+            if (e._isDead || e._isDespawned) continue;
+            if (e._layer != layer) continue;        // 6h1 : voir ci-dessous
+            if (e._gridX == x && e._gridY == y) return e;
+        }
+        return null;
+    }
+
+    // =========================================================================
+    // La couche (chantier ⑥ 6h1)
+    // =========================================================================
+
+    private GridLayer _layer = GridLayer.Surface;
+
+    /// <summary>
+    /// Couche de jeu sur laquelle vit cet ennemi. Fixee une fois pour toutes a
+    /// Initialize : un ennemi ne change jamais de couche — il meurt sur la sienne.
+    ///
+    /// ─── POURQUOI IL LA FAUT ───
+    ///
+    /// Une grotte a la MEME largeur que la surface, parce qu elle se dimensionne sur
+    /// elle pour que ses portails tombent au bon endroit (cf. l en-tete de
+    /// UndergroundGrid). Les coordonnees se recouvrent donc exactement.
+    ///
+    /// Et quand on descend, SceneLoader.HideType&lt;EnemyInstance&gt;() DESACTIVE les
+    /// ennemis de surface — il ne les detruit pas. Ils restent donc dans All pendant
+    /// toute la visite.
+    ///
+    /// Sans la couche, AliveAt(3,7) interrogee par une vue de grotte repondait donc
+    /// « occupe » en voyant un ennemi de surface cache trois niveaux plus haut, et
+    /// l ennemi de grotte etait refuse. Meme confusion dans le fichier de
+    /// sauvegarde, ou une case de grotte et une case de surface portent le meme
+    /// couple de coordonnees.
+    /// </summary>
+    public GridLayer Layer => _layer;
+
+    /// <summary>
+    /// Deplace cet ennemi d une case a une autre : LA seule facon de le faire.
+    ///
+    /// ─── POURQUOI UNE METHODE ET PAS DEUX APPELS ───
+    ///
+    /// Changer de case demande deux choses — deplacer l objet et deplacer la donnee
+    /// de la grille — et l ORDRE n est pas libre. MoveEnemyOnGrid rafraichit les vues
+    /// des deux voisinages, et une vue dont la case porte un ennemi demande aussitot
+    /// « un ennemi vivant est-il ici ? ». Si l objet n a pas encore reclame la case
+    /// d arrivee, la reponse est non et la vue cree un CLONE.
+    ///
+    /// C est exactement ce qui est arrive en 6g : l ennemi se dupliquait a chaque
+    /// deplacement de combat. La ronde portait la meme fenetre depuis toujours, sans
+    /// la declencher, parce qu un ennemi en ronde va le plus souvent sur une case
+    /// encore cachee — qui ne cree rien.
+    ///
+    /// L objet reclame donc la case D ABORD, la donnee suit ensuite. Il n existe plus
+    /// d instant ou une case revelee porte un ennemi que personne ne reclame.
+    ///
+    /// Pour un ennemi encore CACHE, il n y a pas d objet a deplacer : l appelant
+    /// appelle directement grid.MoveEnemyOnGrid (cf. EnemyRoamingSystem).
+    /// </summary>
+    public void MoveOnGrid(IGridContext grid, int toX, int toY)
+    {
+        int fromX = _gridX, fromY = _gridY;
+        if (fromX == toX && fromY == toY) return;
+
+        SetGridPosition(toX, toY);                        // l objet reclame la case
+        grid?.MoveEnemyOnGrid(fromX, fromY, toX, toY);    // la donnee suit
+    }
 
     // =========================================================================
     // Inspector
@@ -83,6 +337,41 @@ public class EnemyInstance : MonoBehaviour,
 
     // Proprietes publiques
     public bool IsDead => _isDead;
+
+    // ─── Points de vie, pour la sauvegarde (chantier 6d) ─────────────────────
+    //
+    // Exposes en lecture seule : la seule facon de les faire baisser reste de
+    // frapper l ennemi. RestoreSavedHealth est la porte reservee a la sauvegarde,
+    // comme Cell.RestoreSavedState.
+
+    /// <summary>Points de vie actuels, en DEMI-coeurs.</summary>
+    public int CurrentHalves => _currentHalves;
+
+    /// <summary>Points de vie maximum, en DEMI-coeurs.</summary>
+    public int MaxHalves => _maxHalves;
+
+    /// <summary>
+    /// Repose les points de vie tels qu ils ont ete sauvegardes. RESERVE A LA
+    /// SAUVEGARDE.
+    ///
+    /// ─── POURQUOI C EST NECESSAIRE ───
+    ///
+    /// A la restauration du monde, les vues recreent les ennemis depuis le contenu
+    /// des cases, donc par Initialize, donc A PLEINE VIE. Sans ceci, recharger
+    /// rendrait toute leur vie aux ennemis qu on venait d entamer — et il suffirait
+    /// de sauvegarder avant un combat difficile pour que le rechargement soit une
+    /// punition, ou l inverse, un moyen de soigner le heros en gardant ses degats.
+    ///
+    /// Borne entre 1 et le maximum : un ennemi restaure a 0 serait vivant et sans
+    /// vie, un etat que rien dans le jeu ne sait resoudre. Un ennemi mort n est pas
+    /// sauvegarde du tout — sa case est vide.
+    /// </summary>
+    public void RestoreSavedHealth(int halves)
+    {
+        if (_maxHalves <= 0) return;                  // pas encore initialise
+        _currentHalves = Mathf.Clamp(halves, 1, _maxHalves);
+        RefreshHealthBar();
+    }
     public bool IsAnimating { get => _isAnimating; set => _isAnimating = value; }
     public bool IsAttacking => _isAttacking;
     public CellContent EnemyType => _enemyType;
@@ -291,12 +580,51 @@ public class EnemyInstance : MonoBehaviour,
     /// — Initialize(_cell.Content, x, y) — compilent et se comportent a l identique.
     /// La sous-etape 4e les fera passer _cell.Enemy pour transporter l identifiant.
     /// </summary>
-    public void Initialize(EnemyRef enemyRef, int gridX = -1, int gridY = -1)
+    /// <param name="layer">
+    /// Couche de cet ennemi. Les vues passent la couche de LEUR grille, qui est la
+    /// seule reponse juste : une vue de surface peut se rafraichir alors que le
+    /// joueur est en grotte, et la couche ACTIVE serait alors fausse pour elle.
+    /// Laisse a null, on retombe sur ActiveGrid.Layer — ce qui convient aux
+    /// appelants qui travaillent forcement sur la zone active, comme
+    /// ArenaEnemyPlacer.
+    /// </param>
+    public void Initialize(EnemyRef enemyRef, int gridX = -1, int gridY = -1,
+                           GridLayer? layer = null)
     {
+        _layer = layer ?? ActiveGrid.Layer;
+
         _enemyType = enemyRef.Type;
         _enemyId = enemyRef.Id;
         _gridX = gridX;
         _gridY = gridY;
+
+        // ─── 6g2 : UN DOUBLON REFUSE DE NAITRE ───
+        //
+        // Une case ne porte qu un ennemi. Jusqu ici cette regle n etait tenue que par
+        // les gardes anti-doublon des vues, qui demandent « un ennemi vivant est-il
+        // ici ? » — et cette question se posait avant que l ennemi qui se deplace ait
+        // mis a jour ses coordonnees. Dans cette fenetre, la reponse etait « non » et
+        // un clone naissait. Les vues sont corrigees, mais la regle ne doit pas
+        // dependre de l ordre des appels : elle est desormais tenue ICI, au seul
+        // endroit par lequel passent TOUS les chemins de creation (CellView,
+        // ForestCellView, BeachCellView, UnderGroundCellView, ArenaEnemyPlacer).
+        //
+        // Un ennemi qui se decouvre en trop se retire lui-meme et le dit. La vue qui
+        // l a cree garde une reference depeuplee, que sa propre garde relachera au
+        // rafraichissement suivant — elle retrouvera alors l ennemi legitime.
+        if (gridX >= 0 && gridY >= 0)
+        {
+            var occupant = AliveAt(gridX, gridY, _layer, this);   // 6h1 : sur SA couche
+            if (occupant != null)
+            {
+                Debug.LogWarning(
+                    $"[EnemyInstance] Doublon refuse en ({gridX},{gridY}) couche {_layer} : " +
+                    $"{enemyRef} — la case est deja tenue par {occupant.Enemy}.");
+                DespawnNow();
+                return;
+            }
+        }
+
         _maxHalves = EnemyStats.MaxHPHearts(enemyRef) * 2;   // coeurs -> demis
         _currentHalves = _maxHalves;
         _originalPos = transform.position;
@@ -334,6 +662,15 @@ public class EnemyInstance : MonoBehaviour,
         }
         // v13 Jour 11 : passage NotSpawned → Idle apres init
         if (_sm != null) _sm.TryTransitionTo(EnemyPhase.Idle, "EnemyInstance.Setup");
+
+        // 6h1 correctif : DERNIERE ligne de l initialisation. Un ennemi qui naît sur
+        // une couche qui n est pas affichee se masque tout seul, au lieu d attendre
+        // un masquage de zone qui ne viendra jamais — l instantane de SceneLoader
+        // est deja passe. Il reviendra a la prochaine transition vers sa couche.
+        //
+        // Placee en dernier a dessein : tout le reste de l objet est en place quand
+        // il se desactive, donc rien n est a moitie construit s il revient.
+        ApplyLayerVisibility();
     }
 
     private IEnumerator FallbackAttackDelay()

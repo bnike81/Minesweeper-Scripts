@@ -397,6 +397,36 @@ public class MainGrid : MonoBehaviour
 
     // ── Refresh global ────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// Recalcule la composition des arbres sur TOUTES les colonnes (chantier 6c).
+    ///
+    /// ─── LE BUG QUE CECI CORRIGE ───
+    ///
+    /// RefreshAllCellViews redessine chaque case independamment, mais la composition
+    /// d un arbre — tronc, canopee, cime, buisson, transitions foret/plage — se
+    /// calcule PAR COLONNE, dans TreeLayerResolver.RefreshColumn. Apres un
+    /// chargement, les vues etaient donc justes case par case mais la canopee gardait
+    /// les ouvertures de l etat d AVANT : les divisions ne se recomposaient pas.
+    ///
+    /// En jeu normal le probleme n existe pas : chaque revelation marque sa colonne
+    /// comme sale (_dirtyTreeColumns) et FlushDirtyTreeColumns la recalcule. Une
+    /// restauration, elle, ne passe par aucune revelation — c est tout l interet, pas
+    /// de tempete d evenements — donc aucune colonne n est marquee.
+    /// </summary>
+    public void RefreshAllTreeColumns()
+    {
+        if (_cellViews == null) return;
+        var gm = GridManager.Instance;
+        if (gm == null) return;
+
+        // Marquer propre d abord : les colonnes en attente seraient recalculees deux
+        // fois, et une colonne sale d avant le chargement n a plus de sens.
+        _dirtyTreeColumns.Clear();
+
+        for (int x = 0; x < gm.Width; x++)
+            RefreshTreeColumn(x);
+    }
+
     public void RefreshAllCellViews()
     {
         if (_cellViews == null) return;

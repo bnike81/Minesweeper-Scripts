@@ -5,7 +5,7 @@
 /// Reçoit les événements de dégâts/XP via EventBus.
 /// Publie les événements de level up, mort, soin.
 /// </summary>
-public class PlayerStats : MonoBehaviour
+public class PlayerStats : MonoBehaviour, ISaveable
 {
     public static PlayerStats Instance { get; private set; }
 
@@ -69,6 +69,7 @@ public class PlayerStats : MonoBehaviour
         EventBus.Subscribe<OnPlayerHealed>(OnHealed);
         EventBus.Subscribe<OnXPGained>(OnXPGained);
         EventBus.Subscribe<OnItemCollected>(OnItemCollected);
+        SaveSystem.Register(this);              // chantier ⑥ 6a
     }
 
     private void OnDisable()
@@ -78,6 +79,7 @@ public class PlayerStats : MonoBehaviour
         EventBus.Unsubscribe<OnPlayerHealed>(OnHealed);
         EventBus.Unsubscribe<OnXPGained>(OnXPGained);
         EventBus.Unsubscribe<OnItemCollected>(OnItemCollected);
+        SaveSystem.Unregister(this);            // chantier ⑥ 6a
     }
 
     // ─── Initialisation ───────────────────────────────────────────────────────
@@ -294,4 +296,85 @@ public class PlayerStats : MonoBehaviour
     [ContextMenu("Test: +20 XP")]
     private void DebugXP()
         => EventBus.Publish(new OnXPGained { Amount = 20, TotalXP = _currentXP + 20 });
+
+    // =========================================================================
+    // Sauvegarde (chantier ⑥ 6a) — premier client du tube
+    // =========================================================================
+    //
+    // ─── CE QU ON ECRIT, ET CE QU ON N ECRIT PAS ───
+    //
+    // On ecrit les huit champs d ETAT, ceux marques [ReadOnly] dans l Inspector :
+    // ils changent en jouant et n ont de sens que pour cette partie.
+    //
+    // On n ecrit PAS _maxHP, _startHP, _xpBase, _xpExponent ni _maxLevel : ce sont
+    // des REGLAGES du composant, pas de l etat de partie. Les sauvegarder figerait
+    // l equilibrage au moment du F5 — rejouer une vieille sauvegarde apres un
+    // reequilibrage rendrait l ancien, ce qui n est pas ce qu on veut.
+    //
+    // Exception assumee : _xpExponent est ecrase par GameModeConfig.DebugXpExponent
+    // dans ResetStats quand le mode debug est actif. C est donc un reglage que le
+    // jeu modifie, mais il reste un reglage ; il se reapplique au prochain
+    // ResetStats, sans avoir a vivre dans la sauvegarde.
+
+    /// <summary>Etat de PlayerStats, tel qu il est ecrit dans le fichier.</summary>
+    [System.Serializable]
+    public class PlayerStatsSave
+    {
+        public int currentHalves;
+        public int currentMaxHalves;
+        public int currentXP;
+        public int currentLevel;
+        public int xpToNextLevel;
+        public int totalDamageTakenHalves;
+        public int flagsAvailable;
+        public int bonusFlags;
+    }
+
+    public string SaveId => "player.stats";
+
+    /// <summary>0 : le joueur ne depend de rien. Voir ISaveable.RestoreOrder.</summary>
+    public int RestoreOrder => 0;
+
+    public object CaptureState() => new PlayerStatsSave
+    {
+        currentHalves = _currentHalves,
+        currentMaxHalves = _currentMaxHalves,
+        currentXP = _currentXP,
+        currentLevel = _currentLevel,
+        xpToNextLevel = _xpToNextLevel,
+        totalDamageTakenHalves = _totalDamageTakenHalves,
+        flagsAvailable = _flagsAvailable,
+        bonusFlags = _bonusFlags
+    };
+
+    public void RestoreState(SaveState state)
+    {
+        // Morceau absent — sauvegarde plus ancienne que ce systeme, ou fichier
+        // partiel : on repart d un etat neuf plutot que de garder celui de la partie
+        // precedente, qui serait un melange des deux.
+        if (state.IsEmpty) { ResetStats(); return; }
+
+        var d = state.As<PlayerStatsSave>();
+
+        _currentHalves = d.currentHalves;
+        _currentMaxHalves = d.currentMaxHalves;
+        _currentXP = d.currentXP;
+        _currentLevel = d.currentLevel;
+        _xpToNextLevel = d.xpToNextLevel;
+        _totalDamageTakenHalves = d.totalDamageTakenHalves;
+        _flagsAvailable = d.flagsAvailable;
+        _bonusFlags = d.bonusFlags;
+
+        // Garde-fou : un fichier bricole a la main, ou un morceau d une version ou
+        // _currentMaxHalves n existait pas, donnerait un heros a 0 PV maximum — donc
+        // mort instantanement, sans rien pour l expliquer.
+        if (_currentMaxHalves <= 0) _currentMaxHalves = Mathf.Max(2, _maxHP * 2);
+        _currentHalves = Mathf.Clamp(_currentHalves, 0, _currentMaxHalves);
+        if (_currentLevel < 1) _currentLevel = 1;
+        if (_xpToNextLevel <= 0) ComputeXPToNextLevel();
+
+        // L interface ne sait pas que les chiffres ont change : le lui dire, sinon la
+        // barre de coeurs et celle d XP restent sur l etat d avant le chargement.
+        EventBus.Publish(new OnHUDRefreshRequest());
+    }
 }

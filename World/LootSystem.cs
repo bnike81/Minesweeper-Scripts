@@ -12,7 +12,7 @@ using System.Collections.Generic;
 ///
 /// Tous les taux sont réglables dans l'Inspector.
 /// </summary>
-public class LootSystem : MonoBehaviour
+public class LootSystem : MonoBehaviour, ISaveable
 {
     public static LootSystem Instance { get; private set; }
 
@@ -43,25 +43,18 @@ public class LootSystem : MonoBehaviour
     }
 
     // -------------------------------------------------------------------------
-    // Inspector — Drops ennemis
+    // Drops ennemis — PLUS DE CHAMPS ICI (chantier ④ 4f)
     // -------------------------------------------------------------------------
-
-    [Header("--- Loup ---")]
-    [SerializeField, Range(0f, 1f)] private float _wolfSteakChance = 0.50f;
-    [SerializeField, Range(0f, 1f)] private float _wolfHideChance = 0.15f;
-
-    [Header("--- Ours ---")]
-    [SerializeField, Range(0f, 1f)] private float _bearSteakChance = 0.65f;
-    [SerializeField, Range(0f, 1f)] private float _bearHideChance = 0.25f;
-
-    [Header("--- Mercenaire ---")]
-    [Tooltip("Chance de trouver des pièces sur un mercenaire vaincu")]
-    [SerializeField, Range(0f, 1f)] private float _mercGoldChance = 0.70f;
-    [SerializeField, Range(1, 5)] private int _mercGoldAmount = 2;
-
-    [Header("--- Bandit ---")]
-    [SerializeField, Range(0f, 1f)] private float _banditGoldChance = 0.50f;
-    [SerializeField, Range(1, 3)] private int _banditGoldAmount = 1;
+    //
+    // Six champs sérialisés vivaient ici — _wolfSteakChance, _wolfHideChance,
+    // _bearSteakChance, _bearHideChance, _mercGoldChance/_mercGoldAmount,
+    // _banditGoldChance/_banditGoldAmount — lus par un switch sur le type d'ennemi.
+    // Ajouter un ennemi avec du butin demandait donc d'éditer ce fichier ET
+    // d'ajouter des champs dans l'Inspector.
+    //
+    // Le butin est maintenant une donnée de l'ennemi : EnemyData.drops, avec
+    // EnemyDefaults pour les valeurs d'origine. Leurs chiffres ont été repris à
+    // l'identique, ils ne sont pas perdus.
 
     // -------------------------------------------------------------------------
     // État interne
@@ -83,12 +76,14 @@ public class LootSystem : MonoBehaviour
     {
         EventBus.Subscribe<OnRunStarted>(OnRunStarted);
         EventBus.Subscribe<OnCellsRevealed>(OnCellsRevealed);
+        SaveSystem.Register(this);              // chantier 6d
     }
 
     private void OnDisable()
     {
         EventBus.Unsubscribe<OnRunStarted>(OnRunStarted);
         EventBus.Unsubscribe<OnCellsRevealed>(OnCellsRevealed);
+        SaveSystem.Unregister(this);            // chantier 6d
     }
 
     private void OnRunStarted(OnRunStarted evt)
@@ -180,29 +175,40 @@ public class LootSystem : MonoBehaviour
     // Drop ennemi — appelé depuis CellView après révélation ennemi
     // -------------------------------------------------------------------------
 
-    public void RollEnemyDrop(CellContent enemyType, Vector3 worldPos)
+    /// <summary>
+    /// Fait tomber le butin d un ennemi vaincu, d apres SES DONNEES.
+    ///
+    /// ─── ATTENTION : CETTE METHODE N A AUCUN APPELANT ───
+    ///
+    /// Elle n en avait deja aucun avant le chantier ④ : le commentaire d origine
+    /// annonçait « appelé depuis CellView après révélation ennemi », mais CellView
+    /// ne l appelle pas, et rien d autre non plus. Les ennemis ne lachent donc rien
+    /// en jeu, et cette sous-etape ne change pas ca — brancher le butin est une
+    /// decision de jeu, pas une cloture de chantier.
+    ///
+    /// Ce qui change : le butin est devenu une DONNEE de l ennemi. Le jour ou on
+    /// branchera l appel, ajouter un ennemi avec du butin ne demandera aucune ligne
+    /// de code, et un ennemi defini par identifiant texte fonctionnera aussi — d ou
+    /// le parametre EnemyRef et non CellContent.
+    ///
+    /// Chaque entree est tiree independamment : un ennemi peut tout lacher, ou rien.
+    /// </summary>
+    public void RollEnemyDrop(EnemyRef enemy, Vector3 worldPos)
     {
         if (_rng == null) _rng = new System.Random();
 
-        switch (enemyType)
+        var drops = EnemyStats.Drops(enemy);
+        for (int i = 0; i < drops.Length; i++)
         {
-            case CellContent.Enemy_Wolf:
-                if (Roll(_wolfSteakChance)) GiveItem(ItemID.SteackCru, 1, worldPos);
-                if (Roll(_wolfHideChance)) GiveItem(ItemID.PeauAnimal, 1, worldPos);
-                break;
+            var d = drops[i];
+            if (d == null || d.item == ItemID.None) continue;
+            if (!Roll(d.chance)) continue;
 
-            case CellContent.Enemy_Bear:
-                if (Roll(_bearSteakChance)) GiveItem(ItemID.SteackCru, 1, worldPos);
-                if (Roll(_bearHideChance)) GiveItem(ItemID.PeauAnimal, 1, worldPos);
-                break;
+            int lo = Mathf.Max(1, d.minQuantity);
+            int hi = Mathf.Max(lo, d.maxQuantity);
+            int qty = lo == hi ? lo : _rng.Next(lo, hi + 1);
 
-            case CellContent.Enemy_Mercenary:
-                if (Roll(_mercGoldChance)) GiveItem(ItemID.PieceOr, _mercGoldAmount, worldPos);
-                break;
-
-            case CellContent.Enemy_BanditSword:
-                if (Roll(_banditGoldChance)) GiveItem(ItemID.PieceOr, _banditGoldAmount, worldPos);
-                break;
+            GiveItem(d.item, qty, worldPos);
         }
     }
 
@@ -346,4 +352,170 @@ public class LootSystem : MonoBehaviour
         item.Initialize(itemData, quantity, isFixed);
         item.gameObject.SetActive(true);
     }
+
+    // =========================================================================
+    // Sauvegarde des OBJETS AU SOL (chantier 6d)
+    // =========================================================================
+    //
+    // ─── POURQUOI ICI ET PAS SUR GroundItem ───
+    //
+    // Chaque objet au sol est un GameObject du pool, detruit et recree a volonte :
+    // aucun n a d identite stable a travers un chargement. C est donc le systeme qui
+    // les cree qui les sauvegarde, en bloc.
+    //
+    // ─── ON ECRIT LA CASE, PAS LA POSITION MONDE ───
+    //
+    // Un objet au sol flotte — GroundItemBobManager le fait osciller — donc sa
+    // position monde a l instant de la sauvegarde n est pas une donnee, c est une
+    // frame d animation. On ecrit la case, et on recalcule la position monde au
+    // chargement : l objet repart de son point de repos.
+    //
+    // ─── _droppedCells FAIT PARTIE DE L ETAT ───
+    //
+    // Ce registre empeche de redeposer du butin sur une case qui en a deja eu. Sans
+    // lui, recharger et revenir sur une zone ferait retomber du butin deja ramasse.
+    //
+    // ─── CE QUI N EST PAS SAUVEGARDE ───
+    //
+    // Les objets FIXES (isFixed) : ils sont poses par la generation ou les secteurs,
+    // pas par le butin, et ils reviendront avec leur createur. Les sauvegarder
+    // risquerait de les dupliquer.
+
+    /// <summary>Etat des objets au sol, tel qu il est ecrit dans le fichier.</summary>
+    [System.Serializable]
+    public class GroundItemsSave
+    {
+        // Tableaux paralleles : un objet = un index dans les trois.
+        public string[] item;        // nom d enum ItemID
+        public int[] quantity;
+        public int[] x;
+        public int[] y;
+
+        // Cases ayant deja laisse tomber du butin, pour ne pas en redeposer.
+        public int[] droppedX;
+        public int[] droppedY;
+        public int[] droppedLayer;
+    }
+
+    public string SaveId => "world.grounditems";
+
+    /// <summary>
+    /// 25 : apres la grille (10) et apres l inventaire (20). L inventaire d abord,
+    /// pour qu un objet ramasse ne puisse pas se retrouver a la fois en main et au sol.
+    /// </summary>
+    public int RestoreOrder => 25;
+
+    public object CaptureState()
+    {
+        var items = new List<string>();
+        var qty = new List<int>();
+        var xs = new List<int>();
+        var ys = new List<int>();
+
+        var all = Object.FindObjectsOfType<GroundItem>(true);
+        for (int i = 0; i < all.Length; i++)
+        {
+            var gi = all[i];
+            if (gi == null || gi.ItemData == null) continue;
+            if (gi.IsFixed) continue;                  // pose par la generation
+            if (!gi.gameObject.activeInHierarchy) continue;   // dans le pool, pas en jeu
+
+            items.Add(gi.ItemData.itemID.ToString());
+            qty.Add(gi.Quantity);
+            xs.Add(gi.GridX);
+            ys.Add(gi.GridY);
+        }
+
+        var dx = new List<int>();
+        var dy = new List<int>();
+        var dl = new List<int>();
+        if (_droppedCells != null)
+            foreach (var (layer, cx, cy) in _droppedCells)
+            {
+                dl.Add((int)layer); dx.Add(cx); dy.Add(cy);
+            }
+
+        if (items.Count == 0 && dx.Count == 0) return null;
+
+        return new GroundItemsSave
+        {
+            item = items.ToArray(),
+            quantity = qty.ToArray(),
+            x = xs.ToArray(),
+            y = ys.ToArray(),
+            droppedX = dx.ToArray(),
+            droppedY = dy.ToArray(),
+            droppedLayer = dl.ToArray()
+        };
+    }
+
+    public void RestoreState(SaveState state)
+    {
+        // Retirer les objets au sol de la partie en cours, meme si le morceau est
+        // absent : une sauvegarde sans objet au sol veut dire « il n y en avait pas »,
+        // pas « laisse ceux-la ».
+        ClearDroppedGroundItems();
+
+        if (_droppedCells == null) _droppedCells = new HashSet<(GridLayer, int, int)>();
+        _droppedCells.Clear();
+
+        if (state.IsEmpty) return;
+
+        var d = state.As<GroundItemsSave>();
+
+        // Le registre des cases deja pillees
+        if (d.droppedX != null && d.droppedY != null && d.droppedLayer != null)
+        {
+            int m = Mathf.Min(d.droppedX.Length, Mathf.Min(d.droppedY.Length, d.droppedLayer.Length));
+            for (int i = 0; i < m; i++)
+                _droppedCells.Add(((GridLayer)d.droppedLayer[i], d.droppedX[i], d.droppedY[i]));
+        }
+
+        // Les objets eux-memes
+        if (d.item == null) { Debug.Log("[Save] world.grounditems : aucun objet au sol."); return; }
+
+        var db = Inventory.Database;
+        int n = Mathf.Min(d.item.Length, Mathf.Min(d.quantity.Length, Mathf.Min(d.x.Length, d.y.Length)));
+        int restored = 0, unknown = 0;
+
+        for (int i = 0; i < n; i++)
+        {
+            if (!System.Enum.TryParse(d.item[i], out ItemID id)) { unknown++; continue; }
+
+            var data = db != null ? db.Get(id) : null;
+            if (data == null) { unknown++; continue; }
+
+            var grid = ActiveGrid.Current;
+            if (grid == null || !grid.IsInBounds(d.x[i], d.y[i])) { unknown++; continue; }
+
+            SpawnGroundItem(data, Mathf.Max(1, d.quantity[i]), grid.GridToWorld(d.x[i], d.y[i]));
+            restored++;
+        }
+
+        if (unknown > 0)
+            Debug.LogWarning($"[Save] world.grounditems : {unknown} objet(s) ignore(s) — " +
+                             $"identifiant inconnu, absent d ItemDatabase, ou case hors grille.");
+
+        Debug.Log($"[Save] world.grounditems restaure : {restored} objet(s) au sol, " +
+                  $"{_droppedCells.Count} case(s) deja pillee(s).");
+    }
+
+    /// <summary>
+    /// Retire les objets au sol issus du BUTIN. Les objets fixes restent : ils
+    /// appartiennent a la generation, pas a la partie.
+    /// </summary>
+    private static void ClearDroppedGroundItems()
+    {
+        var all = Object.FindObjectsOfType<GroundItem>(true);
+        int n = 0;
+        for (int i = 0; i < all.Length; i++)
+        {
+            var gi = all[i];
+            if (gi == null || gi.IsFixed) continue;
+            Destroy(gi.gameObject);
+            n++;
+        }
+        if (n > 0) Debug.Log($"[Save] {n} objet(s) au sol retire(s) avant restauration.");
+    }
+
 }

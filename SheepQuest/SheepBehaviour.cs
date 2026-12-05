@@ -61,7 +61,32 @@ public class SheepBehaviour : MonoBehaviour
     private bool _isStuck = false;
     private float _cellStep = GridGeometry.CellStep;
 
+    // ─── BUG CORRIGE (chantier ⑤ reduit) ───────────────────────────────────────
+    //
+    // Ce compteur est STATIQUE, donc il survit a un rechargement de scene — et rien
+    // ne le remettait a zero, nulle part. Relancer une partie dans la meme session
+    // laissait donc les moutons deja « arrives » :
+    //
+    //   - les dialogues d arrivee etaient epuises (Mathf.Min les plafonne au dernier),
+    //   - et « isLast » (_totalArrived >= TotalSheep) pouvait se declencher sur le
+    //     PREMIER mouton ramene.
+    //
+    // QuestManager.ResetQuest remet _sheepFound a zero mais ignorait celui-ci : deux
+    // compteurs de la meme quete, dont un invisible. ResetArrived() comble le trou, et
+    // ResetQuest l appelle.
+    //
+    // A savoir pour le chantier ⑥ : un static de ce genre echappe a toute capture
+    // par objet. Il faudra le sauvegarder explicitement.
     private static int _totalArrived = 0;
+
+    /// <summary>
+    /// Remet a zero le nombre de moutons arrives a la ferme. Appele par
+    /// QuestManager.ResetQuest, avec lequel ce compteur doit rester synchrone.
+    /// </summary>
+    public static void ResetArrived() => _totalArrived = 0;
+
+    /// <summary>Nombre de moutons arrives a la ferme. Lecture pour la sauvegarde (⑥).</summary>
+    public static int TotalArrived => _totalArrived;
 
     public bool IsReturningToFarm => _isReturningToFarm;
     public bool IsStuck => _isStuck;
