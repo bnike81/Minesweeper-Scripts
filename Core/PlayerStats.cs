@@ -277,8 +277,21 @@ public class PlayerStats : MonoBehaviour, ISaveable
     // ─── Mort ─────────────────────────────────────────────────────────────────
     private void TriggerDeath()
     {
+        // ─── 6k1 : MOURIR N EST PLUS « GAME OVER » ───
+        //
+        // L appel a TriggerGameOver a ete RETIRE d ici. Il mettait Time.timeScale a
+        // zero sur le coup fatal, et l animation de chute n avait donc pas une seule
+        // image pour jouer.
+        //
+        // C est DeathSequence qui ecoute OnPlayerDied, deroule la chute, et appelle
+        // le game over a la fin. PlayerStats dit que le heros est mort ; ce que le
+        // jeu en fait ne le regarde pas — et ca lui evitera de changer a chaque fois
+        // que la sequence gagnera une etape (rideau, cranes, titre).
+        //
+        // Le rafraichissement du HUD, en revanche, est AJOUTE : sans lui la barre
+        // restait sur son dernier demi-coeur alors que la jauge est a zero.
         EventBus.Publish(new OnPlayerDied());
-        GameManager.Instance?.TriggerGameOver();
+        EventBus.Publish(new OnHUDRefreshRequest());
     }
 
     // ─── Debug ────────────────────────────────────────────────────────────────

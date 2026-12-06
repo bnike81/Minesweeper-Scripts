@@ -39,7 +39,17 @@ public class EnemyInstance : MonoBehaviour,
         // Pas d effet de bord. La FSM est passive — un observer.
         // Pour tracer un evenement specifique de phase, ajouter ici.
     }
-    private void OnDestroy() { All.Remove(this); _isDespawned = true; }
+    private void OnDestroy()
+    {
+        All.Remove(this);
+        _isDespawned = true;
+
+        // 6h3 correctif 2 : un ennemi emporte ses overlays de perception. Ils sont
+        // crees a la racine de la scene et ne survivaient a rien d autre : sans
+        // cette ligne, tuer un ennemi pendant qu on le survole laissait son rayon
+        // rouge affiche pour le reste de la partie.
+        HidePerceptionOverlay();
+    }
 
     // =========================================================================
     // Depeuplement (chantier ⑥ 6f)
@@ -81,6 +91,12 @@ public class EnemyInstance : MonoBehaviour,
         if (_isDespawned) return;
         _isDespawned = true;
         All.Remove(this);
+
+        // 6h3 correctif 2 : tout de suite, et pas en fin d image. OnDestroy les
+        // retirerait de toute facon, mais un depeuplement sert justement a ce que
+        // la case soit libre DANS la meme image — ses visuels doivent suivre.
+        HidePerceptionOverlay();
+
         if (gameObject != null) Destroy(gameObject);
     }
 
@@ -138,7 +154,16 @@ public class EnemyInstance : MonoBehaviour,
     {
         if (_zoneHookInstalled) return;
         _zoneHookInstalled = true;
-        EventBus.Subscribe<OnZoneTransitionComplete>(_ => RefreshLayerVisibilityAll());
+        EventBus.Subscribe<OnZoneTransitionComplete>(_ =>
+        {
+            RefreshLayerVisibilityAll();
+
+            // 6h3 correctif : un changement de zone fait aussi changer le monde sous
+            // un curseur qui n a pas bouge. Sans ca, le rayon de perception d un
+            // ennemi survole au moment du depart restait affiche dans la zone
+            // suivante — ou l ennemi n est meme plus la.
+            ResetAllHoverVisuals();
+        });
     }
 
     /// <summary>Couche de la zone actuellement AFFICHEE.</summary>
@@ -1007,7 +1032,28 @@ public class EnemyInstance : MonoBehaviour,
         SetHealthBarVisible(true);
     }
 
-    public void OnPointerExit(PointerEventData e)
+    public void OnPointerExit(PointerEventData e) => ResetHoverVisuals();
+
+    /// <summary>
+    /// Remet cet ennemi dans son apparence « pas survole » : teinte d origine, pas
+    /// d etiquette, pas de rayon de perception, pas de barre de vie.
+    ///
+    /// ─── POURQUOI CE N EST PLUS SEULEMENT DANS OnPointerExit (6h3, correctif) ───
+    ///
+    /// Le rayon de perception restait affiche apres un chargement. La raison est
+    /// mecanique : les overlays sont crees SANS PARENT, a la racine de la scene — ils
+    /// ne disparaissent donc pas quand l ennemi se desactive — et seul OnPointerExit
+    /// les retire. Or Unity n envoie pas OnPointerExit quand le monde change SOUS le
+    /// curseur : la souris n a pas bouge, donc pour Unity rien n est sorti.
+    ///
+    /// C est la meme famille de pieges que les ennemis crees a la racine de la scene
+    /// (6h1 correctif) : un visuel qui ne tient qu a un evenement finit par survivre
+    /// a ce qu il decrivait. Le chargement remet donc l apparence a plat lui-meme.
+    ///
+    /// Apres cet appel, le survol reprend normalement des que le joueur bouge la
+    /// souris — OnPointerEnter se redeclenchera de lui-meme.
+    /// </summary>
+    public void ResetHoverVisuals()
     {
         if (!_isDead && _sr != null)
             _sr.color = _originalColor;
@@ -1015,6 +1061,31 @@ public class EnemyInstance : MonoBehaviour,
         HidePerceptionOverlay();
         _hovered = false;
         if (_healthFlashCo == null) SetHealthBarVisible(false); // sinon le flash cachera à sa fin
+    }
+
+    /// <summary>
+    /// Remet TOUS les ennemis dans leur apparence « pas survole ». Appele au
+    /// chargement d une sauvegarde et a chaque fin de transition de zone, les deux
+    /// moments ou le monde change sous un curseur qui n a pas bouge.
+    /// </summary>
+    public static int ResetAllHoverVisuals()
+    {
+        int n = 0;
+        for (int i = 0; i < All.Count; i++)
+        {
+            var e = All[i];
+            if (e == null) continue;
+            e.ResetHoverVisuals();
+            n++;
+        }
+
+        // 6h3 correctif 2 : et le filet. La boucle ci-dessus ne voit que les ennemis
+        // encore vivants ; au chargement, celui qu on survolait a souvent deja ete
+        // detruit par la reconciliation de la grille, et ses overlays n appartiennent
+        // plus a personne. Celui-ci les atteint quand meme.
+        DestroyAllPerceptionOverlays();
+
+        return n;
     }
 
     /// Affiche un overlay rouge semi-transparent sur les cases dans le rayon de perception
@@ -1097,6 +1168,7 @@ public class EnemyInstance : MonoBehaviour,
                 Vector3 worldPos = activeGrid.GridToWorld(cx, cy, -0.04f);
 
                 var go = new GameObject("PerceptionOverlay");
+                go.transform.SetParent(PerceptionRoot(), false);   // 6h3 c2 : un proprietaire
                 go.transform.position = worldPos;
                 go.transform.localScale = new Vector3(cellSize, cellSize, 1f);
 
@@ -1111,7 +1183,6 @@ public class EnemyInstance : MonoBehaviour,
         }
     }
     private void HidePerceptionOverlay()
-
     {
         for (int i = _perceptionOverlays.Count - 1; i >= 0; i--)
         {
@@ -1119,6 +1190,80 @@ public class EnemyInstance : MonoBehaviour,
                 Destroy(_perceptionOverlays[i]);
         }
         _perceptionOverlays.Clear();
+    }
+
+    // =========================================================================
+    // Les overlays de perception ont un proprietaire (chantier ⑥ 6h3, correctif 2)
+    // =========================================================================
+    //
+    // ─── POURQUOI LE PREMIER CORRECTIF N A PAS SUFFI ───
+    //
+    // Il balayait EnemyInstance.All pour remettre chaque ennemi a plat. Mais au
+    // chargement, l ennemi survole est souvent DETRUIT avant : la reconciliation de
+    // la grille (rangs 10 et 11) appelle DespawnNow, qui le retire de All puis
+    // detruit son objet — et la remise a plat du heros n arrive qu au rang 20.
+    //
+    // Or les overlays etaient crees SANS PARENT, a la racine de la scene, et suivis
+    // par la seule liste privee de leur ennemi. Cette liste meurt avec lui ; les
+    // objets, eux, survivent. Plus aucun proprietaire, donc plus rien au monde ne
+    // peut les enlever : ni OnPointerExit, qui n a plus d ennemi a qui parler, ni un
+    // balayage de All, ou ils ne figurent plus. C est exactement ce « fige » que tu
+    // decrivais — et ca fuyait aussi en jeu normal, a chaque ennemi tue pendant
+    // qu on le survolait.
+    //
+    // ─── LA CORRECTION ───
+    //
+    // Les overlays sont desormais enfants d un conteneur unique qui ne depend
+    // d aucun ennemi. Deux consequences : on peut tous les retirer sans savoir qui
+    // les a crees, et l ordre des rangs de restauration n a plus d importance.
+    //
+    // Plus la fermeture a la source : un ennemi detruit emporte les siens, parce que
+    // OnDestroy passe maintenant par HidePerceptionOverlay. Le conteneur est le
+    // filet ; OnDestroy est la regle.
+
+    private static Transform _perceptionRoot;
+
+    /// <summary>
+    /// Le conteneur des overlays de perception, cree a la demande. Transform
+    /// d identite : les overlays continuent donc de se positionner en coordonnees
+    /// du monde exactement comme avant.
+    /// </summary>
+    private static Transform PerceptionRoot()
+    {
+        if (_perceptionRoot != null) return _perceptionRoot;
+        _perceptionRoot = new GameObject("PerceptionOverlays").transform;
+        return _perceptionRoot;
+    }
+
+    /// <summary>
+    /// Retire TOUS les overlays de perception, y compris ceux dont l ennemi n existe
+    /// plus. C est ce que le chargement d une sauvegarde appelle : il ne peut pas
+    /// savoir qui survolait quoi, et il n a pas a le savoir.
+    /// </summary>
+    public static int DestroyAllPerceptionOverlays()
+    {
+        var root = _perceptionRoot;
+        if (root == null) return 0;
+
+        int n = 0;
+        for (int i = root.childCount - 1; i >= 0; i--)
+        {
+            var child = root.GetChild(i);
+            if (child == null) continue;
+            Destroy(child.gameObject);
+            n++;
+        }
+
+        // Les listes privees des ennemis encore vivants pointent sur ces objets : on
+        // les vide, sinon elles garderaient des references bientot fausses-nulles.
+        for (int i = 0; i < All.Count; i++)
+        {
+            var e = All[i];
+            if (e == null) continue;
+            e._perceptionOverlays.Clear();
+        }
+
+        return n;
     }
     // =========================================================================
     // Barre de vie

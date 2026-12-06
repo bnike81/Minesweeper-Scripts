@@ -70,6 +70,41 @@ public class CaveManager : MonoBehaviour
     public bool IsInCave { get; private set; }
     public int ActiveCaveIndex => _activeLink.caveIndex;
 
+    // =========================================================================
+    // Ce que la sauvegarde a besoin de savoir, et de pouvoir faire (chantier ⑥ 6h3)
+    // =========================================================================
+
+    /// <summary>
+    /// Le portail par lequel le heros est descendu : index de grotte et case de
+    /// SURFACE de l entree. Faux s il n est pas en grotte, ou si aucun portail n est
+    /// actif.
+    ///
+    /// C est la cle de la restauration de zone : avec ces coordonnees, le chargement
+    /// rappelle EnterCave exactement comme si le joueur descendait, au lieu de
+    /// reimplementer la transition — donc sans risquer d en oublier une etape.
+    /// </summary>
+    public bool TryGetActiveEntrance(out int caveIndex, out int surfaceX, out int surfaceY)
+    {
+        caveIndex = _activeLink.caveIndex;
+        surfaceX = _activeLink.surfaceX;
+        surfaceY = _activeLink.surfaceY;
+        return IsInCave && surfaceX >= 0 && surfaceY >= 0;
+    }
+
+    /// <summary>
+    /// Remonte en surface par le portail actif. Sans effet si le heros n est pas en
+    /// grotte.
+    ///
+    /// ExitCave demande les coordonnees COTE GROTTE du portail, que l appelant
+    /// exterieur n a aucune raison de connaitre : ce raccourci les prend sur le lien
+    /// actif, qui est deja la bonne reponse.
+    /// </summary>
+    public void ExitToSurface()
+    {
+        if (!IsInCave) return;
+        ExitCave(_activeLink.caveX, _activeLink.caveY);
+    }
+
     /// <summary>Container parent pour les objets underground (auto-hide à la sortie).</summary>
     public Transform UndergroundContentRoot =>
         _undergroundContent != null ? _undergroundContent.transform : transform;

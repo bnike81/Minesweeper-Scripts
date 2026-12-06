@@ -65,12 +65,14 @@ public class HeartBarUI : MonoBehaviour
         EventBus.Subscribe<OnPlayerHealed>(OnHealed);
         EventBus.Subscribe<OnLevelUp>(OnLevelUp);
         EventBus.Subscribe<OnRunStarted>(OnRunStarted);
+        EventBus.Subscribe<OnPlayerDied>(OnHeroDied);        // 6k1
     }
 
     private void OnDisable()
     {
         EventBus.Unsubscribe<OnHUDRefreshRequest>(OnHUDRefresh);
         EventBus.Unsubscribe<OnPlayerDamaged>(OnDamaged);
+        EventBus.Unsubscribe<OnPlayerDied>(OnHeroDied);      // 6k1
         EventBus.Unsubscribe<OnPlayerHealed>(OnHealed);
         EventBus.Unsubscribe<OnLevelUp>(OnLevelUp);
         EventBus.Unsubscribe<OnRunStarted>(OnRunStarted);
@@ -110,9 +112,53 @@ public class HeartBarUI : MonoBehaviour
 
         UpdateHearts();
 
+        // ─── 6k1 : PAS DE TREMBLEMENT SUR LE COUP FATAL ───
+        //
+        // Le tremblement dit « tu as pris un coup, fais attention ». Sur le coup qui
+        // tue, il n y a plus d avertissement a donner, et il entrerait en
+        // concurrence avec la chute du heros — deux mouvements pour un seul moment.
+        // C est l animation de mort qui porte l instant, desormais.
+        if (ps.CurrentHalves <= 0) return;
+
         // Un event de degats = un coup recu (meme bloque) → on secoue la barre pour le feedback.
         // (LossAnimation secoue toute la barre ; le parametre n influe pas sur le shake.)
-        StartCoroutine(LossAnimation(1));
+        StartLoss();
+    }
+
+    // -------------------------------------------------------------------------
+    // Tremblement : poignee et annulation (chantier ⑥ 6k1)
+    // -------------------------------------------------------------------------
+    //
+    // La condition ci-dessus suffit... si PlayerStats a bien applique les degats
+    // avant nous. C est le cas — ce fichier lit deja ps.CurrentHalves pour compter
+    // ses coeurs, donc il en depend depuis toujours — mais l ordre des abonnes d un
+    // EventBus n est garanti par rien.
+    //
+    // D ou la ceinture : on retient la coroutine et la position de repos, et la mort
+    // annule le tremblement meme s il avait commence. Deux chemins pour un seul
+    // resultat, parce que celui-ci se verrait.
+
+    private Coroutine _lossCo;
+    private Vector3 _barHome;
+    private bool _barHomeSet;
+
+    private void StartLoss()
+    {
+        if (_barRect == null) return;
+
+        if (!_barHomeSet) { _barHome = _barRect.anchoredPosition3D; _barHomeSet = true; }
+        if (_lossCo != null) StopCoroutine(_lossCo);
+
+        _lossCo = StartCoroutine(LossAnimation(1));
+    }
+
+    private void OnHeroDied(OnPlayerDied evt)
+    {
+        if (_lossCo != null) { StopCoroutine(_lossCo); _lossCo = null; }
+
+        // Arreter une coroutine la laisse ou elle en etait : la barre resterait
+        // decalee. On la repose.
+        if (_barRect != null && _barHomeSet) _barRect.anchoredPosition3D = _barHome;
     }
 
     private void OnHealed(OnPlayerHealed evt)
@@ -276,5 +322,6 @@ public class HeartBarUI : MonoBehaviour
         }
 
         _barRect.anchoredPosition3D = originalPos;
+        _lossCo = null;                                        // 6k1
     }
 }

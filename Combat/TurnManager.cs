@@ -774,6 +774,50 @@ public class TurnManager : MonoBehaviour
     // Changement d etat
     // =========================================================================
 
+    /// <summary>
+    /// Interrompt le combat et vide tout ce qu il tenait. A n appeler que par le
+    /// chargement d une sauvegarde.
+    ///
+    /// ─── POURQUOI CE N EST PAS UNE FIN DE COMBAT ───
+    ///
+    /// Une fin de combat normale se produit parce que les ennemis sont morts ou hors
+    /// de portee : elle publie ce qu il faut, accorde ce qu il faut. Ici rien n est
+    /// accompli — on jette simplement un combat qui n aura pas lieu, parce que le
+    /// monde entier va etre remplace par celui du fichier.
+    ///
+    /// ─── POURQUOI IL FAUT VIDER LES LISTES ───
+    ///
+    /// _activeEnemies et ses compagnes pointent sur des EnemyInstance que la
+    /// restauration de la grille va detruire. Les laisser, c est garder des
+    /// references fausses-nulles et, pire, un _enemyTurnRunning a vrai qui attendra
+    /// eternellement la fin du tour d un ennemi qui n existe plus — c est exactement
+    /// le bug qui laissait l endurance se consommer en mode libre et l arme bloquee
+    /// en main.
+    ///
+    /// SetState(Inactive) libere le heros au passage ; s il etait deja Inactive il ne
+    /// fait rien, mais HeroState.ResetAll, appele juste apres par SaveGuard, s en
+    /// charge de toute facon.
+    /// </summary>
+    public void AbortCombat(string reason = "")
+    {
+        StopAllCoroutines();                 // tours, activations differees, watchdog
+        _pendingActivation = null;
+        _enemyTurnRunning = false;
+        _ignoreNextHeroAction = false;
+        _watchdogLogged = false;
+        _blockedSince = -1f;
+
+        CurrentAttacker = null;
+        _activeEnemies.Clear();
+        _previousActive.Clear();
+        _pendingNewEnemies.Clear();
+        _introducedEnemies.Clear();
+
+        SetState(TurnState.Inactive);
+
+        Log($"Combat interrompu ({reason})");
+    }
+
     private void SetState(TurnState newState)
     {
         if (newState == _state) return;

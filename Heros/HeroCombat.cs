@@ -189,6 +189,27 @@ public class HeroCombat : MonoBehaviour
     [SerializeField] private Sprite[] _hitLeft = new Sprite[6];
 
     // =========================================================================
+    // Mort du heros (chantier ⑥ 6k1)
+    // =========================================================================
+    //
+    // Le heurt mortel : le heros tombe au sol et ne se releve pas. C est la jumelle
+    // de PlayHitAnimation, avec une seule difference, et elle est de taille : on NE
+    // RESTAURE PAS l idle. La derniere image est tenue, parce que c est l etat final.
+    //
+    // Une seule serie suffit pour commencer : si tu ne renseignes que la droite ou
+    // que la gauche, elle sert dans les deux sens.
+
+    [Header("Mort")]
+    [Tooltip("Chute mortelle, tournee vers la droite.")]
+    [SerializeField] private Sprite[] _deathRight;
+
+    [Tooltip("Chute mortelle, tournee vers la gauche. Laisse vide pour reutiliser la droite.")]
+    [SerializeField] private Sprite[] _deathLeft;
+
+    [Tooltip("Duree d une image de la chute. Plus lent qu un heurt : on veut la voir.")]
+    [SerializeField, Range(0.04f, 0.40f)] private float _deathFrameTime = 0.12f;
+
+    // =========================================================================
     // Frames de heurt (1-based) et timings
     // =========================================================================
 
@@ -1328,6 +1349,18 @@ public class HeroCombat : MonoBehaviour
     // Helpers
     // =========================================================================
 
+    // CancelAnimationsForLoad a ete SUPPRIMEE en 6i.
+    //
+    // Elle avait ete ajoutee en 6h3 pour couper les animations au chargement. Elle
+    // faisait moins bien que ForceReset, qui existait deja juste au-dessus : celle-ci
+    // annule en plus une fente en cours en restaurant la position, vide l ennemi
+    // courant, et surtout RANGE l arme — la ou la mienne la laissait en main, ce qui
+    // etait precisement le symptome a corriger.
+    //
+    // Le chargement passe desormais par HeroState.ResetAll, qui cascade vers
+    // ForceReset. Un seul chemin, celui que le projet utilise deja au debut d une
+    // partie. Voir SaveGuard.
+
     private void SetLocked(bool locked)
     {
         IsAnimating = locked;
@@ -1366,6 +1399,81 @@ public class HeroCombat : MonoBehaviour
     }
 
     /// Pose la frame i du corps et de l arme (arme = null si pas de sprite à cet index).
+    // =========================================================================
+    // Chute mortelle (chantier ⑥ 6k1)
+    // =========================================================================
+
+    /// <summary>
+    /// La chute mortelle est-elle en train de jouer ? C est ce que la sequence de
+    /// mort attend — plutot qu une duree calculee de son cote, qui se desynchroniserait
+    /// au premier reglage d images.
+    /// </summary>
+    public bool IsPlayingDeath { get; private set; }
+
+    /// <summary>
+    /// Joue la chute mortelle, une fois, et TIENT la derniere image.
+    ///
+    /// ─── POURQUOI ELLE ARRETE TOUT D ABORD ───
+    ///
+    /// Le coup qui tue arrive forcement pendant quelque chose : un heurt, une
+    /// attaque, un rengainage. Ces coroutines reposeraient l idle a leur terme, par-
+    /// dessus le cadavre. On les arrete donc avant de commencer — et comme elles
+    /// vivent toutes sur ce composant, StopAllCoroutines suffit.
+    ///
+    /// ─── POURQUOI EN TEMPS REEL ───
+    ///
+    /// La fin de la sequence remettra timeScale a zero. Si cette animation dependait
+    /// du temps de jeu, il suffirait qu autre chose mette le jeu en pause pour
+    /// qu elle se figeat a mi-chute. WaitForSecondsRealtime l en rend immune.
+    ///
+    /// Si aucun sprite n est renseigne, la methode ne fait rien et se termine
+    /// aussitot : la sequence enchaine sur le game over sans attendre, c est-a-dire
+    /// exactement le comportement d avant. Rien ne reste bloque faute de reglage.
+    /// </summary>
+    public void PlayDeath()
+    {
+        if (IsPlayingDeath) return;
+
+        // Le drapeau est pose ICI, avant de lancer la coroutine, et pas dedans.
+        //
+        // Unity execute le debut d une coroutine des le StartCoroutine, donc le poser
+        // dans DeathAnimation marcherait. Mais la sequence de mort attend ce drapeau
+        // juste apres cet appel : le faire dependre d un detail du moteur, c est se
+        // reposer sur une subtilite au lieu d une garantie. Ici, l ordre est a nous.
+        IsPlayingDeath = true;
+
+        StopAllCoroutines();
+        _activeHitCoroutine = null;
+        StartCoroutine(DeathAnimation());
+    }
+
+    private System.Collections.IEnumerator DeathAnimation()
+    {
+        // La machine a etats autorise Dead depuis toutes les phases : c etait prevu
+        // des sa conception, et personne ne s en etait encore servi.
+        HeroState.Instance?.SM?.TryTransitionTo(HeroPhase.Dead, "chute mortelle");
+
+        // Une seule serie renseignee sert dans les deux sens.
+        Sprite[] body = _facingRight ? _deathRight : _deathLeft;
+        if (body == null || body.Length == 0) body = _facingRight ? _deathLeft : _deathRight;
+
+        // On meurt desarme : l arme ne doit pas rester en main sur le cadavre.
+        SetWeaponVisible(false);
+        _weaponOut = false;
+        _objectOut = false;
+
+        int n = body != null ? body.Length : 0;
+        for (int i = 0; i < n; i++)
+        {
+            SetFrame(body, null, i);
+            yield return new WaitForSecondsRealtime(_deathFrameTime);
+        }
+
+        // Et on s arrete la. Pas de ShowIdle, pas de SetIdleFacing : le heros est
+        // mort, il tient sa derniere image jusqu a ce que le rideau le recouvre.
+        IsPlayingDeath = false;
+    }
+
     private void SetFrame(Sprite[] body, Sprite[] weapon, int i)
     {
         if (_sr != null && body != null && i < body.Length && body[i] != null)

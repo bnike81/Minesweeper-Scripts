@@ -6,7 +6,7 @@ using System.Collections.Generic;
 /// Supporte le mode additif via Extend() : ajoute du fog pour une nouvelle cave
 /// sans effacer le fog existant.
 /// </summary>
-public class UndergroundFog : MonoBehaviour
+public class UndergroundFog : MonoBehaviour, ISaveable
 {
     [Header("Apparence")]
     [SerializeField] private Color _fogColor = Color.black;
@@ -253,8 +253,137 @@ public class UndergroundFog : MonoBehaviour
 
     private void OnDestroy()
     {
+        SaveSystem.Unregister(this);
         Clear();
         if (_fogMaterial != null) Destroy(_fogMaterial);
         if (_whiteSprite != null) { Destroy(_whiteSprite.texture); Destroy(_whiteSprite); }
+    }
+
+    // =========================================================================
+    // Sauvegarde (chantier ⑥ 6h2)
+    // =========================================================================
+    //
+    // ─── CE QUI EST SAUVEGARDE, ET CE QUI NE L EST PAS ───
+    //
+    // Seul _visited l est : les cases que le heros a deja vues. Tout le reste se
+    // recalcule — _overlays sont les objets d affichage, _caveCells vient de la
+    // grille, et le halo autour du heros est recalcule a chaque pas par
+    // UpdateVision.
+    //
+    // C est la meme distinction que partout dans ce chantier : on ecrit ce que le
+    // JOUEUR a fait, pas ce que le jeu peut reconstruire.
+    //
+    // ─── POURQUOI ON NE RAPPELLE PAS UpdateVision ICI ───
+    //
+    // Parce qu il faudrait la position du heros, qui ne sera restauree qu au rang 20.
+    // Ce n est pas un manque : si on charge depuis la surface, le brouillard de
+    // grotte n est pas affiche, et il le sera correctement a la premiere entree ;
+    // et si on charge en etant deja en grotte, le premier pas du heros rappelle
+    // UpdateVision de lui-meme. L etat restaure ici est la seule chose qui ne
+    // pouvait pas etre devinee.
+
+    private void OnEnable()
+    {
+        SaveSystem.Register(this);
+        EventBus.Subscribe<OnZoneTransitionComplete>(OnZoneChanged);
+        ApplyZoneVisibility();
+    }
+
+    private void OnDisable()
+    {
+        SaveSystem.Unregister(this);
+        EventBus.Unsubscribe<OnZoneTransitionComplete>(OnZoneChanged);
+    }
+
+    // =========================================================================
+    // Visible seulement sous terre (chantier ⑥ 6h3, correctif)
+    // =========================================================================
+    //
+    // ─── LE PROBLEME ───
+    //
+    // Apres un chargement qui ramene en surface depuis une grotte, le brouillard de
+    // grotte restait affiche PAR-DESSUS la surface. Il n a de sens qu au sous-sol :
+    // en surface c est FogOfWar qui regne.
+    //
+    // ─── POURQUOI IL POUVAIT RESTER ───
+    //
+    // Personne, dans tout le projet, n appelle Clear() a la sortie d une grotte.
+    // L extinction reposait entierement sur la desactivation de la racine du contenu
+    // souterrain — un masquage fait par quelqu un d autre, a un instant donne, et
+    // dont rien ne garantit qu il couvre CE composant. C est exactement le defaut
+    // des ennemis crees a la racine de la scene (6h1 correctif).
+    //
+    // Donc meme remede : ce brouillard repond lui-meme de sa visibilite, a chaque
+    // fin de transition de zone. SceneLoader publie cet evenement APRES avoir
+    // restaure ses propres objets masques — cette passe a donc le dernier mot, meme
+    // si un masquage anterieur avait reactive les overlays par erreur.
+    //
+    // ─── ON ETEINT LES RENDUS, ON NE DETRUIT RIEN ───
+    //
+    // Clear() detruirait les overlays, qu il faudrait recreer a chaque descente. On
+    // coupe seulement les rendus : la donnee reste, et UpdateVision recalcule les
+    // alphas a l entree suivante.
+
+    private void OnZoneChanged(OnZoneTransitionComplete e) => ApplyZoneVisibility();
+
+    private void ApplyZoneVisibility()
+    {
+        var sl = SceneLoader.Instance;
+        bool show = sl == null || sl.CurrentZone == SceneLoader.ZoneScene.Underground;
+
+        foreach (var kvp in _overlays)
+        {
+            var sr = kvp.Value;
+            if (sr != null) sr.enabled = show;
+        }
+    }
+
+    /// <summary>Etat du brouillard de grotte, tel qu il est ecrit dans le fichier.</summary>
+    [System.Serializable]
+    public class CaveFogSave
+    {
+        // Tableaux paralleles : une case vue = un index dans les deux.
+        public int[] visitedX;
+        public int[] visitedY;
+    }
+
+    public string SaveId => "world.cavefog";
+
+    /// <summary>
+    /// 12 : apres la grille de grotte (11), qui porte les cases auxquelles ces
+    /// coordonnees se rapportent.
+    /// </summary>
+    public int RestoreOrder => 12;
+
+    public object CaptureState()
+    {
+        if (_visited.Count == 0) return null;   // jamais descendu : rien a dire
+
+        var xs = new int[_visited.Count];
+        var ys = new int[_visited.Count];
+        int i = 0;
+        foreach (var (x, y) in _visited) { xs[i] = x; ys[i] = y; i++; }
+
+        return new CaveFogSave { visitedX = xs, visitedY = ys };
+    }
+
+    public void RestoreState(SaveState state)
+    {
+        if (state.IsEmpty) return;
+
+        var d = state.As<CaveFogSave>();
+        if (d.visitedX == null || d.visitedY == null) return;
+
+        int n = Mathf.Min(d.visitedX.Length, d.visitedY.Length);
+
+        _visited.Clear();
+        for (int i = 0; i < n; i++) _visited.Add((d.visitedX[i], d.visitedY[i]));
+
+        // 6h3 correctif : si le chargement n entraine aucune transition de zone — on
+        // etait deja sur la bonne couche — aucun evenement ne viendra remettre les
+        // rendus d accord. On le fait donc ici aussi.
+        ApplyZoneVisibility();
+
+        Debug.Log($"[Save] world.cavefog restaure : {_visited.Count} case(s) deja vue(s).");
     }
 }

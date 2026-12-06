@@ -198,6 +198,7 @@ public class HeroController : MonoBehaviour, ISaveable
         EventBus.Unsubscribe<OnGridGenerated>(OnGridGen);
         EventBus.Unsubscribe<OnFirstClick>(OnFirstClick);
         SaveSystem.Unregister(this);            // chantier 6b
+        Disarm();                               // chantier 6h3 : pas d abonnement orphelin
     }
 
     private void OnGridGen(OnGridGenerated e)
@@ -1549,27 +1550,94 @@ public class HeroController : MonoBehaviour, ISaveable
         // pas le teleporter sur la case (0,0), le laisser attendre son premier clic.
         if (!d.hasAppeared) return;
 
-        var pos = new Vector2Int(d.gridX, d.gridY);
+        // ─── 6h3 : LA POSE EST DIFFEREE SI BESOIN ───
+        //
+        // La 6h1 refusait simplement de poser le heros quand la couche ne concordait
+        // pas. Elle a maintenant mieux a faire : garder la position de cote et la
+        // poser des que la bonne zone est la.
+        //
+        // Deux raisons, et la seconde est la vraie :
+        //
+        //   • world.zone (rang 13) bascule de zone avant nous, et il le fait
+        //     SYNCHRONEMENT pour la donnee — CaveManager pose IsInCave dans la foulee,
+        //     donc ActiveGrid.Layer est deja la bonne quand on arrive ici. Le cas
+        //     ordinaire se resout donc tout de suite.
+        //
+        //   • mais la TRANSITION DE SCENE, elle, est une coroutine. Et en sortie de
+        //     grotte, CaveManager.OnReturnToSurface TELEPORTE le heros a la position
+        //     du portail quand cette transition s acheve — c est-a-dire APRES nous.
+        //     Sans seconde tentative, ce teleport ecraserait la position restauree et
+        //     le joueur se retrouverait a l entree de la grotte au lieu de la ou il
+        //     avait sauvegarde.
+        //
+        // D ou la reprise une image apres la fin de transition : elle passe forcement
+        // en dernier.
+        // 6i : les coupures — combat interrompu, heros deverrouille, arme rangee,
+        // survols effaces — ne sont plus faites ici. SaveSystem.Load les applique
+        // AVANT d appliquer le moindre morceau, via SaveGuard.ApplyLoadCleanSlate.
+        // Un seul endroit, et il passe avant tout le monde : les deux appels que ce
+        // fichier portait en 6h3 arrivaient au rang 20, donc apres que la grille
+        // avait deja detruit et recree les ennemis.
 
-        // ─── 6h1 : NE PAS POSER LE HEROS SUR LA MAUVAISE COUCHE ───
-        //
-        // Une grotte a les memes coordonnees que la surface. Reposer le heros en
-        // (12,40) alors que la sauvegarde parlait d une grotte, c est le mettre dans
-        // une montagne ou dans le vide, sans moyen de revenir.
-        //
-        // Changer de zone ne se fait pas ici : c est le morceau world.zone (6h3),
-        // restaure au rang 12, donc AVANT celui-ci. Quand il sera la, la couche
-        // concordera et ce refus ne se declenchera plus. En attendant, mieux vaut un
-        // heros qui n a pas bouge qu un heros hors du monde.
+        _pendingRestore = d;
+        ArmPostTransitionRetry();
+        TryApplyPendingRestore("restauration");
+    }
+
+    // =========================================================================
+    // Pose de la position restauree (chantier ⑥ 6h3)
+    // =========================================================================
+
+    private HeroSave _pendingRestore;
+    private bool _retryArmed;
+
+    private void ArmPostTransitionRetry()
+    {
+        if (_retryArmed) return;
+        _retryArmed = true;
+        EventBus.Subscribe<OnZoneTransitionComplete>(OnZoneDoneForRestore);
+    }
+
+    private void OnZoneDoneForRestore(OnZoneTransitionComplete e)
+    {
+        if (_pendingRestore == null) { Disarm(); return; }
+        StartCoroutine(ApplyPendingNextFrame());
+    }
+
+    private System.Collections.IEnumerator ApplyPendingNextFrame()
+    {
+        // Une image d attente : c est ce qui garantit de passer APRES les autres
+        // abonnes du meme evenement, dont le teleport de sortie de grotte.
+        yield return null;
+        TryApplyPendingRestore("apres transition de zone");
+    }
+
+    private void Disarm()
+    {
+        if (!_retryArmed) return;
+        _retryArmed = false;
+        EventBus.Unsubscribe<OnZoneTransitionComplete>(OnZoneDoneForRestore);
+    }
+
+    /// <summary>
+    /// Pose la position gardee de cote, si la couche concorde enfin. Sans effet
+    /// sinon : on reessaiera a la prochaine fin de transition.
+    /// </summary>
+    private void TryApplyPendingRestore(string origine)
+    {
+        var d = _pendingRestore;
+        if (d == null) return;
+
         var savedLayer = (GridLayer)d.layer;
         if (savedLayer != ActiveGrid.Layer)
         {
-            Debug.LogWarning(
-                $"[Save] hero.position : sauvegarde faite sur la couche {savedLayer}, " +
-                $"la couche active est {ActiveGrid.Layer}. Position inchangee — le " +
-                $"changement de zone viendra du morceau world.zone (chantier ⑥ 6h3).");
+            Debug.Log($"[Save] hero.position : sauvegarde sur la couche {savedLayer}, " +
+                      $"couche active {ActiveGrid.Layer}. Position gardee de cote, elle " +
+                      $"sera posee des que la zone aura bascule.");
             return;
         }
+
+        var pos = new Vector2Int(d.gridX, d.gridY);
 
         // Garde-fou : une case hors grille mettrait le heros hors du monde, sans
         // aucun moyen de revenir. Peut arriver avec une sauvegarde faite sur une
@@ -1579,6 +1647,8 @@ public class HeroController : MonoBehaviour, ISaveable
         {
             Debug.LogWarning($"[Save] hero.position : case ({pos.x},{pos.y}) hors de la " +
                              $"grille restauree. Position inchangee.");
+            _pendingRestore = null;       // inutile de reessayer : la case n existe pas
+            Disarm();
             return;
         }
 
@@ -1599,7 +1669,11 @@ public class HeroController : MonoBehaviour, ISaveable
             _state.HasAppeared = true;        // bascule NotAppeared -> Idle si besoin
         }
 
-        Debug.Log($"[Save] hero.position restauree : ({pos.x},{pos.y}).");
+        _pendingRestore = null;           // pose : plus rien en attente
+        Disarm();
+
+        Debug.Log($"[Save] hero.position restauree : ({pos.x},{pos.y}) sur la couche " +
+                  $"{ActiveGrid.Layer} — {origine}.");
     }
 }
 

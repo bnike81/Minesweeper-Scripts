@@ -10,7 +10,7 @@ using System.Collections.Generic;
 ///   → La case portail en cave = même position monde que la face cave en surface.
 ///   → Aucun scroll requis pour la transition.
 /// </summary>
-public class UndergroundGrid : MonoBehaviour, IGridContext
+public class UndergroundGrid : MonoBehaviour, IGridContext, ISaveable
 {
     public static UndergroundGrid Instance { get; private set; }
 
@@ -216,6 +216,12 @@ public class UndergroundGrid : MonoBehaviour, IGridContext
         Instance = this;
         _cellStep = GridGeometry.CellStep;
     }
+
+    // Enregistrement au systeme de sauvegarde. Le test « Instance == this » evite
+    // qu un doublon de scene, qu Awake vient de condamner, reclame le meme SaveId —
+    // SaveSystem refuse deux morceaux de meme identifiant, et a juste titre.
+    private void OnEnable() { if (Instance == this) SaveSystem.Register(this); }
+    private void OnDisable() => SaveSystem.Unregister(this);
 
     // =========================================================================
     // GÉNÉRATION
@@ -494,4 +500,252 @@ public class UndergroundGrid : MonoBehaviour, IGridContext
             enemyId = null
         };
     }
+
+    // =========================================================================
+    // Sauvegarde (chantier ⑥ 6h2)
+    // =========================================================================
+    //
+    // ─── L ETAT REEL, PAS LA GRAINE ───
+    //
+    // Le trace d une grotte EST reproductible : toute sa generation passe par un
+    // seul System.Random (CaveLayout), et il n y a aucun UnityEngine.Random dans
+    // l ensemble des fichiers de grotte. On aurait donc pu n ecrire qu une graine.
+    //
+    // On ne le fait pas, parce que ca ne suffirait pas : les VUES de grotte sont
+    // creees par CaveGenerator.Generate au moment de la generation, pas deduites de
+    // la grille. Regenerer depuis une graine demanderait de rejouer toute la
+    // generation, ce qui est le sujet du chantier ⑦ — le monde reconstruit depuis la
+    // sauvegarde. Ici on ecrit l etat reel, comme pour la surface, et c est a la fois
+    // plus simple et plus fidele.
+    //
+    // ─── PLUSIEURS GROTTES, UNE SEULE GRILLE ───
+    //
+    // MergeFromLayout AJOUTE chaque grotte visitee a la grille existante en la
+    // faisant grandir : la grille souterraine porte donc toutes les grottes deja
+    // ouvertes, empilees. Il n y a pas de « quelle grotte est-ce ? » a se poser —
+    // c est toutes, et un seul morceau les couvre.
+    //
+    // ─── LA CARTE DU SOL SERT DE SIGNATURE ───
+    //
+    // _isFloor dit, case par case, ce qui est sol et ce qui est roche. C est le
+    // produit direct des traces generes. On l ecrit, et a la restauration on le
+    // COMPARE : s il differe, la grille en memoire n est pas celle qui a ete
+    // sauvegardee — autre tirage, autre partie — et reecrire les cases dessus
+    // poserait des ennemis dans la roche. On s abstient alors, en le disant.
+    //
+    // C est ce qui rend ce morceau sans danger apres un redemarrage d Unity : il ne
+    // fait rien plutot que de faire n importe quoi.
+
+    /// <summary>Etat de la grille souterraine, tel qu il est ecrit dans le fichier.</summary>
+    [System.Serializable]
+    public class UndergroundSave
+    {
+        public int width;
+        public int height;
+
+        /// <summary>Carte du sol, un caractere par case : '1' sol, '0' roche.</summary>
+        public string floor;
+
+        // Tableaux paralleles, index = x * height + y — meme convention que la surface.
+        public int[] content;            // CellContent
+        public string[] enemyId;         // identifiant texte, null pour les historiques
+        public int[] state;              // CellState
+        public int[] adjacent;           // AdjacentDangerCount
+        public int[] terrain;            // TerrainType
+
+        /// <summary>Index des grottes dont les dangers ont deja ete places.</summary>
+        public int[] dangersPlaced;
+    }
+
+    public string SaveId => "world.underground";
+
+    /// <summary>
+    /// 11 : juste apres la surface (10), qui donne sa largeur a la grotte — une
+    /// grotte se dimensionne sur la grille de surface pour que ses portails tombent
+    /// au bon endroit. Et avant les ennemis (15), qui ont besoin des cases.
+    /// </summary>
+    public int RestoreOrder => 11;
+
+    public object CaptureState()
+    {
+        if (_grid == null || _width <= 0 || _height <= 0) return null;   // jamais descendu
+
+        int w = _width, h = _height, n = w * h;
+
+        var floor = new char[n];
+        var d = new UndergroundSave
+        {
+            width = w,
+            height = h,
+            content = new int[n],
+            enemyId = new string[n],
+            state = new int[n],
+            adjacent = new int[n],
+            terrain = new int[n]
+        };
+
+        for (int x = 0; x < w; x++)
+            for (int y = 0; y < h; y++)
+            {
+                int i = x * h + y;
+                floor[i] = (_isFloor != null && _isFloor[x, y]) ? '1' : '0';
+
+                // La carte du sol est deja ecrite ci-dessus : une case nulle ne
+                // l invalide pas, elle n a juste rien d autre a dire.
+                var c = _grid[x, y];
+                if (c == null) continue;
+
+                d.content[i] = (int)c.Content;
+                d.enemyId[i] = c.EnemyId;
+                d.state[i] = (int)c.State;
+                d.adjacent[i] = c.AdjacentDangerCount;
+                d.terrain[i] = (int)c.Terrain;
+            }
+
+        d.floor = new string(floor);
+
+        var dp = new int[_dangersPlacedCaves.Count];
+        _dangersPlacedCaves.CopyTo(dp);
+        d.dangersPlaced = dp;
+
+        return d;
+    }
+
+    public void RestoreState(SaveState state)
+    {
+        // Morceau absent : sauvegarde faite sans jamais descendre. Rien a faire.
+        if (state.IsEmpty) return;
+
+        var d = state.As<UndergroundSave>();
+        if (d.content == null || d.width <= 0 || d.height <= 0)
+        {
+            Debug.LogWarning("[Save] world.underground : morceau vide ou illisible, " +
+                             "grotte inchangee.");
+            return;
+        }
+
+        // Pas de grotte en memoire : le joueur n est pas encore descendu dans cette
+        // session. On ne peut pas en fabriquer une ici — il faudrait rejouer la
+        // generation, ce qui est le chantier ⑦.
+        if (_grid == null || _isFloor == null)
+        {
+            Debug.Log("[Save] world.underground : aucune grotte ouverte dans cette " +
+                      "session, morceau ignore. Il s appliquera quand la meme grotte " +
+                      "sera a nouveau en memoire (chantier ⑦ pour la reconstruire).");
+            return;
+        }
+
+        if (_width != d.width || _height != d.height)
+        {
+            Debug.LogWarning($"[Save] world.underground : taille differente " +
+                             $"(sauvegarde {d.width}x{d.height}, memoire {_width}x{_height}). " +
+                             $"Ce n est pas la meme grotte — morceau ignore.");
+            return;
+        }
+
+        // La signature : meme taille ne suffit pas, il faut le MEME trace.
+        if (string.IsNullOrEmpty(d.floor) || d.floor.Length != d.width * d.height)
+        {
+            Debug.LogWarning("[Save] world.underground : carte du sol absente ou de " +
+                             "mauvaise longueur, morceau ignore.");
+            return;
+        }
+
+        for (int x = 0; x < d.width; x++)
+            for (int y = 0; y < d.height; y++)
+            {
+                bool savedFloor = d.floor[x * d.height + y] == '1';
+                if (_isFloor[x, y] != savedFloor)
+                {
+                    Debug.LogWarning(
+                        $"[Save] world.underground : le trace en memoire ne correspond " +
+                        $"pas a celui de la sauvegarde (premiere difference en " +
+                        $"({x},{y})). Autre tirage de grotte — morceau ignore, pour ne " +
+                        $"pas poser d ennemis dans la roche.");
+                    return;
+                }
+            }
+
+        // ─── Le trace concorde : on peut reecrire les cases ──────────────────
+        for (int x = 0; x < d.width; x++)
+            for (int y = 0; y < d.height; y++)
+            {
+                var c = _grid[x, y];
+                if (c == null) continue;
+                int i = x * d.height + y;
+
+                c.Content = (CellContent)d.content[i];      // AVANT EnemyId (cf. Cell.Content)
+                c.EnemyId = d.enemyId != null && i < d.enemyId.Length ? d.enemyId[i] : null;
+                c.RestoreSavedState((CellState)d.state[i]);
+                c.AdjacentDangerCount = d.adjacent != null ? d.adjacent[i] : 0;
+                if (d.terrain != null) c.Terrain = (TerrainType)d.terrain[i];
+            }
+
+        _dangersPlacedCaves.Clear();
+        if (d.dangersPlaced != null)
+            foreach (int ci in d.dangersPlaced) _dangersPlacedCaves.Add(ci);
+
+        // ─── Remettre la scene d accord avec la donnee ───────────────────────
+        //
+        // L ordre compte, et c est le meme qu en surface :
+        //
+        //   1. les ennemis en trop partent — un ennemi tue avant la sauvegarde doit
+        //      revenir, un ennemi tue apres doit disparaitre ;
+        //   2. les vues oublient leur verrou, sinon celles qui ont deja cree un
+        //      ennemi ne le recreeraient jamais ;
+        //   3. et seulement la, on redessine.
+        int removed = ReconcileCaveEnemies();
+        int released = UndergroundCellView.ReleaseEnemyLatches();
+        UndergroundCellView.RefreshAllViews();
+
+        Debug.Log($"[Save] world.underground restaure : {d.width}x{d.height}, " +
+                  $"{_dangersPlacedCaves.Count} grotte(s) deja peuplee(s), " +
+                  $"{removed} ennemi(s) retire(s), {released} verrou(s) de vue liberes.");
+    }
+
+    /// <summary>
+    /// Retire les ennemis de grotte que la donnee restauree ne reclame plus.
+    /// Jumeau de GridManager.ReconcileEnemies, avec la couche Underground.
+    /// </summary>
+    private int ReconcileCaveEnemies()
+    {
+        var all = EnemyInstance.All;
+        if (all == null || all.Count == 0) return 0;
+
+        var snapshot = all.ToArray();
+        int removed = 0;
+
+        for (int i = 0; i < snapshot.Length; i++)
+        {
+            var ei = snapshot[i];
+            if (ei == null) continue;
+            if (ei.Layer != GridLayer.Underground) continue;   // pas notre couche
+
+            int x = ei.GridX, y = ei.GridY;
+            Cell c = IsInBounds(x, y) ? _grid[x, y] : null;
+
+            bool stillWanted = c != null
+                            && c.IsEnemy
+                            && c.IsRevealed
+                            && c.Content == ei.EnemyType
+                            && SameEnemyId(c.EnemyId, ei.EnemyId);
+
+            if (stillWanted) continue;
+
+            ei.DespawnNow();      // et non Destroy : voir GridManager.ReconcileEnemies
+            removed++;
+        }
+
+        return removed;
+    }
+
+    /// <summary>
+    /// Deux identifiants designent-ils le meme ennemi ? « Aucun identifiant » s ecrit
+    /// null depuis la 6f, mais la comparaison reste tolerante : les identifiants
+    /// viennent aussi d assets, ou un champ texte vide vaut "" et non null.
+    /// </summary>
+    private static bool SameEnemyId(string a, string b)
+        => string.IsNullOrWhiteSpace(a)
+            ? string.IsNullOrWhiteSpace(b)
+            : a == b;
 }

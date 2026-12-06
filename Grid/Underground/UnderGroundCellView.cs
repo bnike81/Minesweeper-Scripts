@@ -364,4 +364,35 @@ public class UndergroundCellView : MonoBehaviour, IPointerClickHandler
         foreach (var view in FindObjectsOfType<UndergroundCellView>())
             view.Refresh();
     }
+
+    /// <summary>
+    /// Oublie, sur toutes les vues de grotte, le souvenir d avoir deja cree un
+    /// ennemi. A appeler APRES avoir reecrit les cases et AVANT de rafraichir.
+    ///
+    /// ─── POURQUOI C EST INDISPENSABLE A LA RESTAURATION (chantier ⑥ 6h2) ───
+    ///
+    /// _enemySpawned est un verrou A SENS UNIQUE : une fois pose, la vue ne recreera
+    /// plus jamais d ennemi sur sa case. C est voulu en jeu — un ennemi tue ne doit
+    /// pas repousser — mais c est exactement le piege de WorldObject._revealed, que
+    /// la 6c a du defaire pour les memes raisons : une restauration remet la case
+    /// dans un etat anterieur, et le verrou, lui, ne revient pas en arriere.
+    ///
+    /// Sans cet oubli, charger une sauvegarde faite avant de tuer un ennemi de grotte
+    /// rendrait sa case a nouveau « ennemi » dans la donnee, infranchissable, et
+    /// personne dessus. C est le bug que la 6e a connu en surface.
+    ///
+    /// Le verrou n est PAS retire pour toujours : chaque vue se repose son propre
+    /// verrou des qu elle recree son ennemi, un rafraichissement plus tard.
+    /// </summary>
+    public static int ReleaseEnemyLatches()
+    {
+        int n = 0;
+        foreach (var view in FindObjectsOfType<UndergroundCellView>())
+        {
+            if (!view._enemySpawned) continue;
+            view._enemySpawned = false;
+            n++;
+        }
+        return n;
+    }
 }

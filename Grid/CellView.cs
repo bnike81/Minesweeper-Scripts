@@ -539,3 +539,4 @@ public class CellView : MonoBehaviour, IPointerClickHandler, ICellView
         _enemyInstance.Initialize(enemyType, _cell.X, _cell.Y, GridLayer.Surface);
     }
 }
+

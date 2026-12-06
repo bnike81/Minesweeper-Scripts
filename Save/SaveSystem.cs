@@ -148,8 +148,31 @@ public class SaveSystem : MonoBehaviour
     /// Elle previent en console et renvoie faux, a l appelant de decider quoi en dire
     /// au joueur.
     /// </summary>
+    /// <summary>
+    /// L etat du jeu permet-il d enregistrer ? Delegue a SaveGuard, qui detient la
+    /// definition d un etat propre. C est ce que le point de sauvegarde interrogera
+    /// avant de proposer son « se reposer ».
+    /// </summary>
+    public static bool CanSaveNow(out string raison) => SaveGuard.CanSaveNow(out raison);
+
     public static bool Save(int slot = 0)
     {
+        // ─── 6i : LE GARDE-FOU ───
+        //
+        // La sauvegarde n est plus possible a n importe quel instant. Un fichier
+        // ecrit en pleine attaque ennemie decrit un monde dont les machines a etats
+        // sont a mi-course, et le relire produisait un heros corrompu : endurance
+        // consommee en mode libre, arme bloquee en main, attaque qui deplace.
+        //
+        // Plutot que de restaurer ces machines — fragile, et a refaire pour chaque
+        // systeme a venir — on refuse d ecrire quand l etat n est pas propre. Voir
+        // SaveGuard pour le raisonnement complet.
+        if (!SaveGuard.CanSaveNow(out string refus))
+        {
+            Debug.LogWarning($"[Save] Sauvegarde refusee : {refus}");
+            return false;
+        }
+
         if (_saveables.Count == 0)
         {
             Debug.LogWarning("[Save] Aucun systeme enregistre : rien a sauvegarder.");
@@ -267,6 +290,18 @@ public class SaveSystem : MonoBehaviour
 
         var data = root["data"] as JObject;
 
+        // ─── 6i : FAIRE LE VIDE AVANT DE REMPLIR ───
+        //
+        // Le fichier est lu, rien n est encore applique : c est le moment. On
+        // interrompt le combat, on deverrouille le heros, on range son arme, on
+        // efface les visuels de survol — pour que les morceaux s appliquent sur un
+        // jeu au repos et non par-dessus une interaction a mi-course.
+        //
+        // Le garde-fou garantit que le FICHIER est propre ; il ne garantit rien sur
+        // l etat du jeu a l instant ou l on charge — depuis un menu, un game over,
+        // ou une touche en pleine partie. C est donc ici que ca se passe.
+        SaveGuard.ApplyLoadCleanSlate($"emplacement {slot}");
+
         // Trier une COPIE : un Restore peut enregistrer ou retirer un systeme.
         var ordered = new List<ISaveable>(_saveables);
         ordered.Sort((a, b) => a.RestoreOrder.CompareTo(b.RestoreOrder));
@@ -369,6 +404,16 @@ public class SaveSystem : MonoBehaviour
 
         if (kb.f5Key.wasPressedThisFrame)
         {
+            // 6i : la touche de developpement est soumise AU MEME garde-fou que le
+            // point de sauvegarde. C est volontaire : si F5 pouvait forcer une
+            // sauvegarde sale, nous testerions un cas que le joueur ne vivra jamais,
+            // et nous passerions notre temps a corriger des bugs imaginaires.
+            if (!CanSaveNow(out string refus))
+            {
+                Debug.LogWarning($"[Save] F5 refuse : {refus}");
+                return;
+            }
+
             bool ok = Save(0);
             Debug.Log($"[Save] F5 -> {(ok ? "sauvegarde OK" : "ECHEC")} " +
                       $"({SaveableCount} systeme(s) enregistre(s))");
