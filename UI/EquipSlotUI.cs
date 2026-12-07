@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
 
@@ -71,6 +71,7 @@ public class EquipSlotUI : MonoBehaviour,
 
     public void OnPointerClick(PointerEventData eventData)
     {
+        if (HeroState.HeroIsDead) return;   // 6k1c : un mort ne reagit a rien
         if (eventData.button != PointerEventData.InputButton.Left) return;
         var equipped = Equipment.Instance?.GetEquipped(_slot);
         if (equipped != null) Equipment.Instance.Unequip(_slot);

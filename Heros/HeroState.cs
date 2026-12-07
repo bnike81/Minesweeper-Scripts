@@ -93,7 +93,40 @@ public class HeroState : MonoBehaviour
 
     public bool CollectOnArrival { get; set; } = false;
 
-    public bool IsBlocked => IsUILocked || IsJumping;
+    /// <summary>
+    /// Le heros est mort. C est la FSM qui porte cette verite, pas un booleen :
+    /// seul HeroPhase.Dead la decide, et seul ResetAll (nouvelle partie,
+    /// chargement) la leve.
+    /// </summary>
+    public bool IsDead => SM != null && SM.CurrentPhase == HeroPhase.Dead;
+
+    /// <summary>
+    /// 6k1b — IsDead ENTRE dans le blocage.
+    ///
+    /// La mort posait la phase Dead en comptant sur la FSM pour refuser les
+    /// transitions suivantes, et HandlePlayerDied remettait meme _isUILocked a
+    /// false. Mais AUCUN chemin d entree ne consulte la phase : revelation,
+    /// deplacement, attaque, deploiement passent tous par CanMove, donc par
+    /// IsBlocked. Un cadavre avait donc CanMove == true et continuait a jouer.
+    ///
+    /// Le verrou est ici, au seul passage que tous ces chemins traversent deja.
+    /// </summary>
+    public bool IsBlocked => IsDead || IsUILocked || IsJumping;
+
+    /// <summary>
+    /// 6k1c — la meme verite, sous forme statique.
+    ///
+    /// IsBlocked ne protege que les chemins qui passent par CanMove. Or les
+    /// gestionnaires de clic (cases, ennemi, portes, inventaire) n interrogent
+    /// pas l etat du heros : ils ont leurs propres gardes. Ils posent donc
+    /// cette question-ci, qui n a besoin d aucune reference et se lit pareil
+    /// partout : « le heros est-il mort ? » Si oui, le clic ne produit RIEN.
+    ///
+    /// C est vrai des le DEBUT de la chute, pas seulement au game over : la
+    /// phase Dead est posee par PlayDeath, bien avant que GameManager quitte
+    /// l etat Playing. La fenetre de l animation est donc couverte aussi.
+    /// </summary>
+    public static bool HeroIsDead => Instance != null && Instance.IsDead;
 
     public bool CanMove => HasAppeared && !IsBlocked && !IsMoving && !IsCalculating;
 
@@ -285,6 +318,11 @@ public class HeroState : MonoBehaviour
         if (!HasAppeared) return;
 
         SM?.TickWatchdog();
+
+        // Un mort n est pas un bloque : il est cense etre bloque pour toujours.
+        // Sans cette sortie, le chien de garde ci-dessous appellerait ResetAll()
+        // au bout de 3 s — il RESSUSCITERAIT le heros, phase Idle et sprite idle.
+        if (IsDead) { _blockTimer = 0f; return; }
 
         if (IsBlocked || IsMoving || IsCalculating)
         {

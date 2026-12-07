@@ -165,6 +165,10 @@ public class CellViewBase : MonoBehaviour, IPointerClickHandler, ICellView
 
     public void OnPointerClick(PointerEventData eventData)
     {
+        // 6k1c : vues de foret et de plage (elles heritent d ici) — c est par la
+        // que passait la revelation apres la mort.
+        if (HeroState.HeroIsDead) return;   // 6k1c : un mort ne reagit a rien
+
         if (_cell == null) return;
 
         // Grille ACTIVE, et non plus GridManager en dur (chantier ②, phase 2b).

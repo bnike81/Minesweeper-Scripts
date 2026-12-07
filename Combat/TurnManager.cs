@@ -106,6 +106,11 @@ public class TurnManager : MonoBehaviour
         var hs = HeroState.Instance;
         if (hs == null) return;
 
+        // 6k1b : un heros MORT est bloque par construction. Sans cette sortie, le
+        // chien de garde appelait ForceUnlockHero sur un cadavre et lui rendait
+        // ses actions quelques secondes apres sa mort.
+        if (hs.IsDead) { ResetWatchdog(); return; }
+
         // Hero peut agir → pas de blocage
         if (hs.CanMove) { ResetWatchdog(); return; }
 
@@ -177,8 +182,12 @@ public class TurnManager : MonoBehaviour
             if (_activeEnemies.Contains(ei)) continue;
             if (_pendingNewEnemies.Contains(ei)) continue;
             if (_introducedEnemies.Contains(ei)) continue;
+            if (!ei.gameObject.activeInHierarchy) continue;   // 6k1b : voir RefreshActiveEnemies
 
-            var data = EnemyDatabase.Instance?.Get(ei.EnemyType);
+            // 6k1b : l ARBITRE (identifiant d abord), plus Get(EnemyType) qui
+            // renvoie la PREMIERE entree du type — donc les mauvaises donnees pour
+            // toute variante distinguee par identifiant.
+            var data = EnemyStats.DataOf(ei.Enemy);
             if (data == null) continue;
             // Melee, Ranged ET Flying entrent dans le combat tour par tour (Magic/Passive : plus tard)
             if (data.behavior != EnemyBehaviorType.Melee
@@ -667,7 +676,23 @@ public class TurnManager : MonoBehaviour
         {
             if (ei == null || ei.IsDead) continue;
 
-            var data = EnemyDatabase.Instance?.Get(ei.EnemyType);
+            // 6k1b, cause n2 des ennemis muets : All garde les ennemis des AUTRES
+            // couches, que ApplyLayerVisibility a desactives (surface pendant une
+            // visite de grotte). Un GameObject inactif ne peut pas demarrer de
+            // coroutine : il entrait dans la liste et restait muet a son tour.
+            // Le test porte sur l incapacite prouvee d agir, pas sur la couche —
+            // aucun ennemi capable d agir n est donc exclu.
+            if (!ei.gameObject.activeInHierarchy) continue;
+
+            // 6k1b, cause n1 : EnemyDatabase.Get(CellContent) renvoie la PREMIERE
+            // entree portant ce type. Deux variantes du meme type distinguees par
+            // identifiant — tout l objet du chantier ④ — recevaient donc le rayon
+            // de perception et le comportement de la variante n1. L overlay de
+            // survol, lui, lit EnemyStats.DataOf : Benoit voyait le bon losange et
+            // le jeu appliquait l autre. D ou « je suis dans son rayon et il ne
+            // fait rien ». Et si l enum n a aucune entree, data == null sortait
+            // l ennemi du combat en silence.
+            var data = EnemyStats.DataOf(ei.Enemy);
             if (data == null) continue;
             // Melee, Ranged ET Flying entrent dans le combat tour par tour (Magic/Passive : plus tard)
             if (data.behavior != EnemyBehaviorType.Melee
@@ -728,7 +753,7 @@ public class TurnManager : MonoBehaviour
         foreach (var ei in _activeEnemies)
         {
             if (ei == null || ei.IsDead) continue;
-            var data = EnemyDatabase.Instance?.Get(ei.EnemyType);
+            var data = EnemyStats.DataOf(ei.Enemy);   // 6k1b : arbitre
             if (data != null && data.behavior == EnemyBehaviorType.FlyingMelee) return true;
         }
         return false;

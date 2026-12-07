@@ -102,8 +102,16 @@ public class DeathSequence : MonoBehaviour
         var hs = HeroState.Instance;
         if (hs != null) hs.IsUILocked = true;
 
-        // 3. La chute, jusqu au bout.
+        // 3. On retient OU et DANS QUEL SENS il tombe — avant la chute, car c est
+        //    cette orientation-la que PlayDeath va jouer. Un emplacement ne porte
+        //    qu un skull : si on y est deja mort, le registre garde le premier.
         var hc = HeroCombat.Instance;
+        var heros = HeroController.Instance;
+        if (heros != null)
+            DeathRegistry.Enregistrer(heros.GridPosition.x, heros.GridPosition.y,
+                                      hc == null || hc.FaceDroite);
+
+        // 4. La chute, jusqu au bout.
         if (hc != null)
         {
             hc.PlayDeath();
@@ -116,15 +124,40 @@ public class DeathSequence : MonoBehaviour
             }
 
             if (hc.IsPlayingDeath)
-                Debug.LogWarning($"[Mort] La chute dure plus de {MaxDeathSeconds} s : " +
-                                 $"on passe au game over sans l attendre. Les sprites de " +
-                                 $"mort sont-ils bien renseignes sur HeroCombat ?");
+                Debug.LogWarning($"[Mort] La chute n a jamais rendu la main apres " +
+                                 $"{MaxDeathSeconds} s. Soit les sprites de mort manquent sur " +
+                                 $"HeroCombat, soit quelque chose a coupe l animation en vol " +
+                                 $"(un ForceReset). On passe au game over sans l attendre.");
+            else
+                Debug.Log($"[Mort] Chute jouee en {waited:F2} s.");
         }
 
         Debug.Log("[Mort] Chute terminee — game over.");
 
-        // 4. Et maintenant le game over, qui gele le temps. Tout ce qui precede s est
+        // 5. Et maintenant le game over, qui gele le temps. Tout ce qui precede s est
         //    donc deroule a vitesse normale, ce qui etait tout l objet de la 6k1.
         GameManager.Instance?.TriggerGameOver();
+
+        // 6. Le rideau : intervalle puis montee, en temps reel par-dessus le gel.
+        //    S il n y a pas de rideau dans la scene, la mort reste complete — on le
+        //    dit, et le jeu s arrete simplement sur le game over.
+        var rideau = GameOverCurtain.Instance;
+        if (rideau == null)
+        {
+            // Instance est posee par Awake. Si le composant vit sur un objet
+            // inactif au demarrage, Awake n a jamais tourne : on le cherche quand
+            // meme, et on le DIT, parce que c est une anomalie de scene a corriger.
+            rideau = FindObjectOfType<GameOverCurtain>();
+            if (rideau != null)
+                Debug.LogWarning("<color=#FFAA00>[Mort]</color> GameOverCurtain trouve, mais " +
+                                 "son Awake n avait pas tourne — son GameObject etait-il " +
+                                 "inactif au demarrage ? Le rideau fonctionne, mais verifie.");
+        }
+
+        if (rideau != null) rideau.DeclencherApresMort();
+        else
+            Debug.LogWarning("<color=#FFAA00>[Mort]</color> Aucun GameOverCurtain dans la " +
+                             "scene : pas de rideau ni de skull. Ajoute le composant " +
+                             "GameOverCurtain a un GameObject et renseigne ses sprites.");
     }
 }

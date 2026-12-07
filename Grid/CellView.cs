@@ -312,6 +312,7 @@ public class CellView : MonoBehaviour, IPointerClickHandler, ICellView
     // ─── Clics ────────────────────────────────────────────────────────────────
     public void OnPointerClick(PointerEventData eventData)
     {
+        if (HeroState.HeroIsDead) return;   // 6k1c : un mort ne reagit a rien
         if (_cell == null || !_isInitialized) return;
         var gm = GameManager.Instance;
         if (gm == null || !gm.IsPlaying) return;
@@ -539,4 +540,3 @@ public class CellView : MonoBehaviour, IPointerClickHandler, ICellView
         _enemyInstance.Initialize(enemyType, _cell.X, _cell.Y, GridLayer.Surface);
     }
 }
-

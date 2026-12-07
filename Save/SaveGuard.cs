@@ -187,6 +187,11 @@ public static class SaveGuard
         HeroState.Instance?.ResetAll();
         EnemyInstance.ResetAllHoverVisuals();
 
+        // 6k2 : sans cela, le limbe et les skulls resteraient poses sur la partie
+        // reprise. Le REGISTRE des morts n est pas vide, lui : « Continuer » garde
+        // la memoire des morts de la partie. Seule une nouvelle partie l oublie.
+        GameOverCurtain.RetirerSiPresent("chargement : " + origine);
+
         Debug.Log($"[Save] Remise au propre avant chargement ({origine}) : combat " +
                   $"interrompu, heros deverrouille, arme rangee, survols effaces.");
     }

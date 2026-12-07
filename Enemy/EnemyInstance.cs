@@ -711,6 +711,12 @@ public class EnemyInstance : MonoBehaviour,
     public void OnPointerClick(PointerEventData eventData)
     {
         if (_isDead) return;
+
+        // 6k1c : _isDead ci-dessus, c est la mort de l ENNEMI. Celle du HEROS
+        // n etait testee nulle part ici — d ou, sur un cadavre : « Trop loin ! »
+        // a plus de deux cases, et un IsUILocked pose pour rien a une case.
+        if (HeroState.HeroIsDead) return;   // 6k1c : un mort ne reagit a rien
+
         if (eventData.button != PointerEventData.InputButton.Left) return;
         if (_isAttacking) return;
 

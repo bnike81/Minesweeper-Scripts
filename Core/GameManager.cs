@@ -64,26 +64,25 @@ public class GameManager : MonoBehaviour
 
     private void Start()
     {
-        // En Editor : toutes les scènes sont déjà ouvertes (multi-scene editing)
-        // → on peut lancer StartNewRun() directement
-#if UNITY_EDITOR
-        if (_initialState == GameState.Playing)
-        {
-            Log("Lancement automatique (mode test)");
-            StartNewRun();
-        }
-#else
-        // Build standalone → GameManager gère lui-même la séquence de boot.
-        // On charge toutes les scènes additivement, puis on lance le jeu.
-        Log("Build standalone — lancement séquence de boot intégrée");
-        StartCoroutine(BuildBootSequence());
-#endif
+        // 6l : Core ne lance plus RIEN tout seul.
+        //
+        // Avant, Core amorcait l aventure (editeur : StartNewRun si _initialState
+        // == Playing ; build : BuildBootSequence). Mais depuis que l arene et le
+        // menu chargent eux aussi Core, cet auto-demarrage ouvrait l aventure
+        // par-dessus eux. Desormais ce sont les PORTES D ENTREE qui decident du
+        // mode : la scene MainMenu (menu), la scene Aventure (AventureBootstrap),
+        // la scene Arena (ArenaBootstrap). Core se contente d initialiser ses
+        // managers et d attendre.
+        //
+        // Le quick-test « ouvrir Core seul et jouer » n existe donc plus : pour
+        // tester l aventure, on ouvre la scene Aventure ; l arene, la scene Arena.
+        Log("Core initialise — en attente d une porte d entree (MainMenu / Aventure / Arena).");
     }
 
     /// <summary>
-    /// Séquence de boot pour le build standalone.
-    /// Remplace le Bootstrapper (qui peut être absent de la scène Core).
-    /// Charge les scènes permanentes + zones, puis lance le jeu via SceneLoader.
+    /// 6l : PLUS APPELEE. L amorce de l aventure vit desormais dans
+    /// AventureBootstrap (scene Aventure). Conservee pour reference le temps de la
+    /// transition ; a supprimer quand les trois portes d entree sont validees.
     /// </summary>
     private IEnumerator BuildBootSequence()
     {

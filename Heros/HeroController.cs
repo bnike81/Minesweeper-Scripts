@@ -153,6 +153,15 @@ public class HeroController : MonoBehaviour, ISaveable
 
     public void SetIdleSprite()
     {
+        // 6k1b : SetIdleFacing et RestoreIdleSprite passent tous deux par ici.
+        // C est donc le point ou l on empeche un mort de reprendre un sprite
+        // vivant — ForceReset, fin d attaque, retour de zone, peu importe l appelant.
+        if (_state != null && _state.IsDead)
+        {
+            HeroCombat.Instance?.ShowDeadIdle();
+            return;
+        }
+
         if (_sr == null) return;
         var d = DominantDir(_lastDir);
         Sprite s = d == Vector2Int.down ? _idleFront
@@ -225,6 +234,16 @@ public class HeroController : MonoBehaviour, ISaveable
     private void Update()
     {
         if (_state == null || !_state.HasAppeared) return;
+
+        // 6k1c : la barriere est ICI, tout en haut, et pas plus bas sur CanMove.
+        //
+        // Deux actions de cette methode sont volontairement « independantes de
+        // CanMove » et passaient donc avant lui : se debattre dans un piege, et
+        // le clic sur le heros qui bascule l overlay de visee ou de pose. Un
+        // cadavre pouvait encore faire les deux. Tout le dispatch de clic du
+        // heros s arrete donc des la premiere ligne.
+        if (_state.IsDead) return;
+
         if (_mouse == null) { _mouse = Mouse.current; return; }
         if (!_mouse.leftButton.wasPressedThisFrame) return;
         if (IsOverUI()) return;
@@ -847,6 +866,14 @@ public class HeroController : MonoBehaviour, ISaveable
     {
         if (enemy == null || enemy.IsDead) return;
         if (_state == null) return;
+
+        // 6k1c : la SEULE entree d action du heros qui ne consultait pas CanMove.
+        // Elle testait IsMoving, IsJumping, IsAnimating et le tour ennemi, mais
+        // pas le blocage — donc pas la mort. Cliquer un ennemi a deux cases
+        // faisait marcher un cadavre, et la marche repose le sprite de course
+        // puis l idle. C est exactement ce que Benoit voyait.
+        if (!_state.CanMove) return;
+
         if (_state.IsMoving || _state.IsJumping) return;
         if (HeroCombat.Instance != null && HeroCombat.Instance.IsAnimating) return;
 
@@ -1194,6 +1221,11 @@ public class HeroController : MonoBehaviour, ISaveable
     private void ApplyRunSprite(Vector2Int dir, int frame)
     {
         if (_sr == null) return;
+
+        // 6k1c, filet : la course ecrit le sprite du corps SANS passer par
+        // SetIdleSprite. Si un deplacement etait deja lance au moment de la
+        // mort, il finirait ses images sur le cadavre. Ici, il ne le touche pas.
+        if (_state != null && _state.IsDead) return;
         var arr = GetRunArr(dir);
         if (arr != null && frame < arr.Length && arr[frame] != null)
             _sr.sprite = arr[frame];

@@ -50,6 +50,7 @@ public class BuildingDoorTrigger : MonoBehaviour
 
     private void OnMouseDown()
     {
+        if (HeroState.HeroIsDead) return;   // 6k1c : un mort ne reagit a rien
         if (IndoorManager.Instance == null) return;
         if (CaveManager.Instance?.IsInCave == true) return;
 

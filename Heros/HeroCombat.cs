@@ -1379,6 +1379,13 @@ public class HeroCombat : MonoBehaviour
 
     private void ShowIdle()
     {
+        // 6k1b : un mort ne revient pas au repos de combat. Benoit avait vu le
+        // heros reprendre le sprite idle en lancant une attaque : l action est
+        // desormais refusee en amont, et si un autre chemin arrive jusqu ici, il
+        // repose le cadavre au lieu de le relever.
+        var hsDead = HeroState.Instance;
+        if (hsDead != null && hsDead.IsDead) { ShowDeadIdle(); return; }
+
         if (_sr != null && _combatIdleBody != null) _sr.sprite = _combatIdleBody;
         if (_weaponSr != null)
         {
@@ -1408,7 +1415,40 @@ public class HeroCombat : MonoBehaviour
     /// mort attend — plutot qu une duree calculee de son cote, qui se desynchroniserait
     /// au premier reglage d images.
     /// </summary>
+    [Tooltip("Sprite tenu une fois la chute finie, regard a droite. Vide : la " +
+             "derniere image de la chute reste affichee.")]
+    [SerializeField] private Sprite _deadIdleRight;
+    [Tooltip("Idem, regard a gauche.")]
+    [SerializeField] private Sprite _deadIdleLeft;
+
     public bool IsPlayingDeath { get; private set; }
+
+    /// <summary>
+    /// 6k2 : le sens dans lequel le heros regarde — donc celui de la chute, puisque
+    /// PlayDeath choisit son animation dessus. Le registre des morts le lit juste
+    /// avant la chute pour savoir quel skull poser.
+    /// </summary>
+    public bool FaceDroite => _facingRight;
+
+    /// <summary>
+    /// Pose l image du mort au repos : le « dead idle ». Si aucun sprite n est
+    /// renseigne, on ne touche a RIEN — la derniere image de la chute reste donc
+    /// en place, ce qui est exactement le rendu voulu.
+    ///
+    /// C est le seul point par lequel le cadavre reprend un sprite, et les deux
+    /// retours a l idle (ShowIdle ici, SetIdleSprite dans HeroController) y
+    /// renvoient au lieu de ressusciter le heros.
+    /// </summary>
+    public void ShowDeadIdle()
+    {
+        SetWeaponVisible(false);
+        _weaponOut = false;
+        _objectOut = false;
+
+        Sprite s = _facingRight ? _deadIdleRight : _deadIdleLeft;
+        if (s == null) s = _facingRight ? _deadIdleLeft : _deadIdleRight;
+        if (s != null && _sr != null) _sr.sprite = s;
+    }
 
     /// <summary>
     /// Joue la chute mortelle, une fois, et TIENT la derniere image.
@@ -1470,7 +1510,9 @@ public class HeroCombat : MonoBehaviour
         }
 
         // Et on s arrete la. Pas de ShowIdle, pas de SetIdleFacing : le heros est
-        // mort, il tient sa derniere image jusqu a ce que le rideau le recouvre.
+        // mort. ShowDeadIdle pose le sprite de mort au repos s il est renseigne,
+        // et sinon ne touche a rien — la derniere image de la chute tient.
+        ShowDeadIdle();
         IsPlayingDeath = false;
     }
 

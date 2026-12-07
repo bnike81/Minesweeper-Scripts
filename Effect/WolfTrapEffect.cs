@@ -160,7 +160,7 @@ public class WolfTrapEffect : DeployableEffect, IHeroTrap
 
     private static bool IsFlying(EnemyInstance e)
     {
-        var data = EnemyDatabase.Instance != null ? EnemyDatabase.Instance.Get(e.EnemyType) : null;
+        var data = EnemyStats.DataOf(e.Enemy);   // 6k1b : arbitre, plus l enum seul
         return data != null && data.behavior == EnemyBehaviorType.FlyingMelee;
     }
 }

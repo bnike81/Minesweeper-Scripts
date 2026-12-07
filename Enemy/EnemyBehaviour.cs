@@ -15,8 +15,14 @@ public class EnemyBehaviour : MonoBehaviour
     // =========================================================================
 
     /// <summary>Lit les donnees depuis EnemyDatabase pour ce type d ennemi.</summary>
+    /// 6k1b : passe par l ARBITRE (EnemyStats : identifiant d abord, enum
+    /// ensuite). Get(EnemyType) renvoyait la PREMIERE entree du type, donc les
+    /// donnees de la variante n1 pour toutes les autres. Ce seul point alimente
+    /// AttackRange, Behavior ET PerceptionRadius : c est le « perception » que
+    /// TakeTurn compare a la distance avant d afficher « ? » et de passer son
+    /// tour. Un ennemi au rayon sous-evalue restait donc muet a portee.
     private EnemyData GetData()
-        => EnemyDatabase.Instance?.Get(_ei.EnemyType);
+        => EnemyStats.DataOf(_ei.Enemy);
 
     /// <summary>Portee d attaque (1 = melee, 2+ = distance, losange). Fallback = 1.</summary>
     public int AttackRange => GetData()?.attackRange ?? 1;

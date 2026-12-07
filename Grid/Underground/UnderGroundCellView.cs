@@ -271,6 +271,7 @@ public class UndergroundCellView : MonoBehaviour, IPointerClickHandler
 
     public void OnPointerClick(PointerEventData eventData)
     {
+        if (HeroState.HeroIsDead) return;   // 6k1c : un mort ne reagit a rien
         if (_cell == null || !_initialized) return;
         if (eventData.button != PointerEventData.InputButton.Left) return;
 

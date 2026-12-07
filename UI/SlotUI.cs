@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
 using TMPro;
@@ -85,6 +85,7 @@ public class SlotUI : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, 
 
     public void OnPointerClick(PointerEventData eventData)
     {
+        if (HeroState.HeroIsDead) return;   // 6k1c : un mort ne reagit a rien
         if (eventData.button != PointerEventData.InputButton.Left) return;
         if (_slotData == null || _slotData.IsEmpty) return;
 
