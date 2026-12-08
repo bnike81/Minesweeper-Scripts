@@ -300,6 +300,7 @@ public class IndoorTilemapGrid : MonoBehaviour, IGridContext
     // =========================================================================
 
     private bool _tooltipShown;
+    private Camera _cam;
 
     private void Update()
     {
@@ -309,7 +310,21 @@ public class IndoorTilemapGrid : MonoBehaviour, IGridContext
             return;
         }
 
-        var cam = Camera.main;
+        // 6m-2 : pendant le sommeil, la porte ne doit ni afficher de tooltip ni
+        // laisser sortir — on reste endormi jusqu au reveil (clic sur le sac/heros).
+        if (RestController.Instance != null && RestController.Instance.IsResting)
+        {
+            if (_tooltipShown) { TooltipUI.Hide(); _tooltipShown = false; }
+            return;
+        }
+
+        // Camera.main est NULL dans ce projet (caméra de Core non taggée MainCamera) :
+        // on reprend le repli maison (FindObjectOfType) déjà utilisé par le rideau de
+        // game-over, mis en cache. Sans lui, le clic de sortie sur la porte ne marchait
+        // jamais — on ne sortait qu'en MARCHANT sur la porte.
+        if (_cam == null)
+            _cam = Camera.main != null ? Camera.main : FindObjectOfType<Camera>();
+        var cam = _cam;
         if (cam == null) return;
 
         // Position monde de la souris — via le NOUVEL Input System.
@@ -335,7 +350,9 @@ public class IndoorTilemapGrid : MonoBehaviour, IGridContext
         {
             if (!_tooltipShown)
             {
-                TooltipUI.Show("Sortir de la cabane");
+                // 6m-1b : libellé du bâtiment actif (plus de "cabane" en dur,
+                // désormais correct pour la tente et tout futur intérieur).
+                TooltipUI.Show($"Sortir de {IndoorManager.Instance?.ActiveLabel ?? "ce bâtiment"}");
                 _tooltipShown = true;
             }
 

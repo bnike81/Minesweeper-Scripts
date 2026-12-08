@@ -16,12 +16,9 @@ public class CampfireUI : MonoBehaviour
     [SerializeField] private Button _btnClose;
     [SerializeField] private Button _btnCook;
 
-    /// <summary>
-    /// Bouton « se reposer » (chantier ⑥ 6j). A poser dans le panneau et a glisser
-    /// ici. S il reste vide, le feu de camp fonctionne exactement comme avant : rien
-    /// ne casse, il n y a simplement pas de point de repos.
-    /// </summary>
-    [SerializeField] private Button _btnRest;
+    // Chantier 6m-2b : le feu de camp n'est PLUS un point de sauvegarde. Le repos et
+    // la sauvegarde passent désormais par le sac de couchage (SleepingBag + RestController).
+    // Le bouton « se reposer » et toute sa logique ont été retirés ; la cuisson reste.
     [SerializeField] private TextMeshProUGUI _statusText;
 
     [Header("=== Feu de Camp ===")]
@@ -67,7 +64,6 @@ public class CampfireUI : MonoBehaviour
     {
         _btnClose?.onClick.AddListener(CloseUI);
         _btnCook?.onClick.AddListener(StartCooking);
-        _btnRest?.onClick.AddListener(RestHere);     // 6j
         if (_cookBar != null) _cookBar.fillAmount = 0f;
         if (_fuelBar != null) _fuelBar.fillAmount = 1f;
 
@@ -82,72 +78,11 @@ public class CampfireUI : MonoBehaviour
     {
         if (_panel != null) _panel.SetActive(true);
         RefreshSlots();
-        RefreshRestButton();                 // 6j
 
         if (_isCooking)
             SetStatus("Cuisson en cours - " + _steaksCooked + "/" + _steaksQueued + " steack(s) cuit(s)");
         else
             SetStatus("Glisse un steack et des branches pour cuire !");
-    }
-
-    // -------------------------------------------------------------------------
-    // Point de repos (chantier ⑥ 6j)
-    // -------------------------------------------------------------------------
-    //
-    // Le feu de camp est le premier endroit du jeu ou l on peut enregistrer. Tout le
-    // travail est dans SaveSpot ; ici on ne fait que l atteindre et montrer ce qu il
-    // repond.
-    //
-    // Pourquoi l objet du MONDE porte le point de repos, et pas ce panneau : c est
-    // le feu de camp qui est reposable, pas son interface. Le jour ou un sac de
-    // couchage arrive, il portera le sien et n aura rien a emprunter ici.
-
-    /// <summary>
-    /// Le point de repos de ce feu de camp, cree a la volee s il n existe pas —
-    /// aucune pose en scene n est donc necessaire, seulement le bouton.
-    /// </summary>
-    private SaveSpot Spot()
-    {
-        var hote = _campfireNPC != null ? _campfireNPC.gameObject : gameObject;
-        return SaveSpot.For(hote, "feu de camp");
-    }
-
-    /// <summary>
-    /// Allume ou eteint le bouton selon ce que l etat du jeu permet, a l ouverture du
-    /// panneau. Un bouton eteint vaut mieux qu un bouton qui refuse apres le clic.
-    /// </summary>
-    private void RefreshRestButton()
-    {
-        if (_btnRest == null) return;
-        _btnRest.interactable = !_isCooking && SaveSystem.CanSaveNow(out _);
-    }
-
-    private void RestHere()
-    {
-        // L objection propre a l hote, et lui seul la connait : la cuisson n est pas
-        // sauvegardee (ni _isCooking, ni la file de steacks, ni le combustible).
-        // Enregistrer au milieu la perdrait, ou pire la laisserait en suspens au
-        // chargement. On refuse, dans l esprit du chantier ⑥ 6i : on refuse un etat
-        // sale plutot que de pretendre le restaurer.
-        if (_isCooking)
-        {
-            SetStatus("Attends la fin de la cuisson pour te reposer.");
-            return;
-        }
-
-        var spot = Spot();
-        if (spot == null) { SetStatus("Impossible de se reposer ici."); return; }
-
-        if (spot.Rest(out string message))
-        {
-            SetStatus(message);
-            if (_btnRest != null) _btnRest.interactable = false;   // deja fait
-        }
-        else
-        {
-            SetStatus(message);
-            RefreshRestButton();
-        }
     }
 
     public void CloseUI()
@@ -264,7 +199,6 @@ public class CampfireUI : MonoBehaviour
         _isCooking = false;
         GetNPC()?.Extinguish();
         if (_btnCook != null) _btnCook.interactable = true;
-        RefreshRestButton();                 // 6j : la cuisson finie, on peut se reposer
 
         // Retirer les items utilises des slots
         _slotInput?.RemoveQuantity(_steaksCooked);

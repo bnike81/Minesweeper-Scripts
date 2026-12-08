@@ -6,6 +6,11 @@ using UnityEngine;
 /// CampSpawner - Place le campement abandonne.
 /// _spawnAtLevel contrôle le level de spawn (Inspector).
 /// Réserve ET spawne au MÊME level.
+///
+/// 6m-1b : la tente est désormais un INTÉRIEUR entrable. Après spawn, on lui
+/// attache un BuildingDoorTrigger et on l'enregistre auprès d'IndoorManager
+/// avec l'id "tente" (exactement comme ShepherdFarmSpawner le fait pour la
+/// cabane avec l'id "cabane"). La porte = la case du sprite tente (_origin).
 /// </summary>
 public class CampSpawner : MonoBehaviour
 {
@@ -15,6 +20,12 @@ public class CampSpawner : MonoBehaviour
     [SerializeField] private GameObject _tentePrefab;
     [SerializeField] private GameObject _feuCampPrefab;
     [SerializeField] private GameObject _accessoirePrefab;
+
+    [Header("=== Intérieur ===")]
+    [Tooltip("ID de l'intérieur de la tente, tel que déclaré dans IndoorManager > Intérieurs.")]
+    [SerializeField] private string _tenteIndoorId = "tente";
+    [Tooltip("Libellé affiché dans le tooltip de la porte (Entrer / Sortir).")]
+    [SerializeField] private string _tenteLabel = "Tente du campement";
 
     [Header("=== Protection ===")]
     [SerializeField, Range(1f, 8f)] private float _protectionRadius = 3.5f;
@@ -138,6 +149,9 @@ public class CampSpawner : MonoBehaviour
         SpawnFeu();
         SpawnAccessoires();
 
+        // 6m-1b : rendre la tente entrable (porte + enregistrement indoor).
+        AttachTenteDoor(_origin);
+
         Debug.Log($"[CampSpawner] Camp spawné en {_origin} level={evt.Level}");
     }
 
@@ -208,6 +222,37 @@ public class CampSpawner : MonoBehaviour
             _occupied.Add(pos);
             placed++;
         }
+    }
+
+    // ── Porte de la tente (6m-1b) ──────────────────────────────────────────────
+    //
+    // Exact pendant de ShepherdFarmSpawner.AttachCabinDoor, pour la tente. On
+    // ajoute un BoxCollider2D + BuildingDoorTrigger sur le GO "Tente", puis on
+    // enregistre la case de surface auprès d'IndoorManager avec l'id "tente".
+    // La porte est la case du sprite tente (_origin) : on entre et on ressort
+    // par elle, position synchronisée surface ↔ intérieur.
+
+    private void AttachTenteDoor(Vector2Int doorPos)
+    {
+        GameObject tenteGO = null;
+        foreach (var go in _spawned)
+            if (go != null && go.name == "Tente") { tenteGO = go; break; }
+        if (tenteGO == null)
+        {
+            Debug.LogWarning("[CampSpawner] GO 'Tente' introuvable — porte non attachée.");
+            return;
+        }
+
+        if (tenteGO.GetComponent<BoxCollider2D>() == null)
+            tenteGO.AddComponent<BoxCollider2D>();
+
+        if (tenteGO.GetComponent<BuildingDoorTrigger>() == null)
+        {
+            var trigger = tenteGO.AddComponent<BuildingDoorTrigger>();
+            trigger.Initialize(doorPos.x, doorPos.y, _tenteLabel);
+        }
+
+        IndoorManager.Instance?.RegisterBuilding(doorPos.x, doorPos.y, _tenteIndoorId);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

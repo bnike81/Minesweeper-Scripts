@@ -76,10 +76,23 @@ public class DeathSequence : MonoBehaviour
 
     private void OnRunStarted(OnRunStarted e)
     {
-        // Nouvelle partie : on oublie qu on est mort. Sans cela, la sequence
-        // refuserait de rejouer apres un « Continuer ».
+        // Nouvelle partie : on oublie qu on est mort.
         _running = false;
         StopAllCoroutines();
+    }
+
+    /// <summary>
+    /// Rearme la sequence apres un CHARGEMENT (« Continuer », touche de chargement,
+    /// menu). Un chargement n est PAS une nouvelle partie : il ne publie pas
+    /// OnRunStarted, donc _running resterait a true et la mort suivante serait avalee
+    /// par la garde anti-double-mort — le heros encaissait le coup fatal sans mourir.
+    /// SaveGuard.ApplyLoadCleanSlate appelle ceci, au meme titre qu il retire le rideau.
+    /// </summary>
+    public static void ResetForLoad()
+    {
+        if (_host == null) return;
+        _host._running = false;
+        _host.StopAllCoroutines();
     }
 
     private void OnDied(OnPlayerDied e)

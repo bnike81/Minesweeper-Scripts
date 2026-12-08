@@ -187,6 +187,11 @@ public static class SaveGuard
         HeroState.Instance?.ResetAll();
         EnemyInstance.ResetAllHoverVisuals();
 
+        // 6m-2d : un chargement n est pas une nouvelle partie et ne publie pas
+        // OnRunStarted ; sans cela, DeathSequence resterait « deja en cours » apres un
+        // « Continuer » et refuserait toute mort suivante (heros fige au coup fatal).
+        DeathSequence.ResetForLoad();
+
         // 6k2 : sans cela, le limbe et les skulls resteraient poses sur la partie
         // reprise. Le REGISTRE des morts n est pas vide, lui : « Continuer » garde
         // la memoire des morts de la partie. Seule une nouvelle partie l oublie.

@@ -624,7 +624,10 @@ public class ShepherdFarmSpawner : MonoBehaviour
             trigger.Initialize(doorPos.x, doorPos.y, "Cabane du Berger");
         }
 
-        IndoorManager.Instance?.RegisterBuilding(doorPos.x, doorPos.y, "Cabane du Berger");
+        // 6m-1b : on passe désormais l'ID d'intérieur ("cabane"), pas le libellé.
+        // Le libellé affiché ("Cabane du Berger") vient de la liste Intérieurs
+        // d'IndoorManager et du BuildingDoorTrigger ci-dessus.
+        IndoorManager.Instance?.RegisterBuilding(doorPos.x, doorPos.y, "cabane");
     }
 
     // =========================================================================

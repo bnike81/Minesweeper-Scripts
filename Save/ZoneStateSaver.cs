@@ -36,7 +36,14 @@
 /// surface teleporte le heros au portail — HeroController garde sa position de cote
 /// et la repose une image apres la fin de transition.
 ///
-/// L interieur des batiments n est pas encore gere : il attend la 6i.
+/// 6m-1 : l interieur des batiments est gere de la meme facon — on rejoue
+/// IndoorManager.EnterBuilding avec la case de surface du batiment. Un seul
+/// changement de zone a la fois : si on recharge depuis une sous-zone differente
+/// de la cible, on en sort d abord (vers la surface), socle commun a toutes les
+/// entrees ; le cas rare « d une sous-zone directement a une autre » (grotte →
+/// interieur) est refuse plutot que de risquer deux transitions de scene dans la
+/// meme image — il ne survient pas en jeu normal (on ne sauvegarde qu aux points
+/// de repos, en surface ou en interieur).
 /// </summary>
 public class ZoneStateSaver : MonoBehaviour, ISaveable
 {
@@ -89,14 +96,29 @@ public class ZoneStateSaver : MonoBehaviour, ISaveable
 
     public object CaptureState()
     {
-        var d = new ZoneSave { layer = (int)ActiveGrid.Layer };
+        var layer = ActiveGrid.Layer;
+        var d = new ZoneSave { layer = (int)layer };
 
-        var cm = CaveManager.Instance;
-        if (cm != null && cm.TryGetActiveEntrance(out int ci, out int sx, out int sy))
+        // La cle a rejouer est la case de SURFACE de la sous-zone active : portail
+        // de grotte, ou porte du batiment. On interroge le bon gestionnaire.
+        if (layer == GridLayer.Underground)
         {
-            d.caveIndex = ci;
-            d.entranceX = sx;
-            d.entranceY = sy;
+            var cm = CaveManager.Instance;
+            if (cm != null && cm.TryGetActiveEntrance(out int ci, out int sx, out int sy))
+            {
+                d.caveIndex = ci;
+                d.entranceX = sx;
+                d.entranceY = sy;
+            }
+        }
+        else if (layer == GridLayer.Indoor)
+        {
+            var im = IndoorManager.Instance;
+            if (im != null && im.TryGetActiveBuilding(out int bx, out int by))
+            {
+                d.entranceX = bx;
+                d.entranceY = by;
+            }
         }
 
         return d;
@@ -123,6 +145,17 @@ public class ZoneStateSaver : MonoBehaviour, ISaveable
             // ─── Redescendre dans la grotte ──────────────────────────────────
             case GridLayer.Underground:
                 {
+                    // Depuis une AUTRE sous-zone (interieur) : il faudrait sortir puis
+                    // redescendre, soit deux transitions de scene dans la meme image.
+                    // On refuse — ce cas ne survient pas en jeu (pas de point de repos
+                    // en grotte), et le forcer risquerait une course entre transitions.
+                    if (current == GridLayer.Indoor)
+                    {
+                        Debug.LogWarning("[Save] world.zone : restauration grotte depuis l interieur " +
+                                         "non prise en charge en une etape. On reste sur place.");
+                        return;
+                    }
+
                     var cm = CaveManager.Instance;
                     if (cm == null)
                     {
@@ -144,28 +177,64 @@ public class ZoneStateSaver : MonoBehaviour, ISaveable
                     break;
                 }
 
+            // ─── Rentrer dans l interieur (6m-1) ─────────────────────────────
+            case GridLayer.Indoor:
+                {
+                    if (current == GridLayer.Underground)
+                    {
+                        Debug.LogWarning("[Save] world.zone : restauration interieur depuis la grotte " +
+                                         "non prise en charge en une etape. On reste sur place.");
+                        return;
+                    }
+
+                    var im = IndoorManager.Instance;
+                    if (im == null)
+                    {
+                        Debug.LogWarning("[Save] world.zone : sauvegarde faite en interieur, mais " +
+                                         "IndoorManager est absent de la scene. On reste en surface.");
+                        return;
+                    }
+                    if (d.entranceX < 0 || d.entranceY < 0)
+                    {
+                        Debug.LogWarning("[Save] world.zone : sauvegarde faite en interieur, mais sans " +
+                                         "case de batiment enregistree — sauvegarde anterieure a la " +
+                                         "6m. On reste en surface.");
+                        return;
+                    }
+
+                    Debug.Log($"[Save] world.zone : retour dans le batiment par la case " +
+                              $"({d.entranceX},{d.entranceY}).");
+                    im.EnterBuilding(d.entranceX, d.entranceY);
+                    break;
+                }
+
             // ─── Remonter en surface ─────────────────────────────────────────
             case GridLayer.Surface:
             case GridLayer.Highland:
                 {
                     if (current == GridLayer.Underground)
                     {
-                        Debug.Log("[Save] world.zone : remontee en surface.");
+                        Debug.Log("[Save] world.zone : remontee en surface depuis la grotte.");
                         CaveManager.Instance?.ExitToSurface();
+                        break;
+                    }
+                    if (current == GridLayer.Indoor)
+                    {
+                        Debug.Log("[Save] world.zone : sortie de l interieur vers la surface.");
+                        IndoorManager.Instance?.ExitBuilding();
                         break;
                     }
 
                     Debug.LogWarning($"[Save] world.zone : sauvegarde en surface alors que la " +
-                                     $"couche active est {current}. Ce passage n est pas encore " +
-                                     $"gere (chantier ⑥ 6i pour l interieur). On ne bascule pas.");
+                                     $"couche active est {current}. Ce passage n est pas gere. " +
+                                     $"On ne bascule pas.");
                     break;
                 }
 
             // ─── Pas encore gere ─────────────────────────────────────────────
             default:
-                Debug.LogWarning($"[Save] world.zone : couche {target} pas encore restauree " +
-                                 $"(l interieur attend la 6i, l arene n est pas une zone de " +
-                                 $"sauvegarde). On reste sur {current}.");
+                Debug.LogWarning($"[Save] world.zone : couche {target} pas restauree " +
+                                 $"(l arene n est pas une zone de sauvegarde). On reste sur {current}.");
                 break;
         }
     }

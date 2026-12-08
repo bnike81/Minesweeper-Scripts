@@ -1379,6 +1379,9 @@ public class HeroCombat : MonoBehaviour
 
     private void ShowIdle()
     {
+        // 6m-2 : un dormeur ne reprend pas le sprite de combat tant qu il dort.
+        if (IsSleeping) return;
+
         // 6k1b : un mort ne revient pas au repos de combat. Benoit avait vu le
         // heros reprendre le sprite idle en lancant une attaque : l action est
         // desormais refusee en amont, et si un autre chemin arrive jusqu ici, il
@@ -1421,7 +1424,22 @@ public class HeroCombat : MonoBehaviour
     [Tooltip("Idem, regard a gauche.")]
     [SerializeField] private Sprite _deadIdleLeft;
 
+    // =========================================================================
+    // Sommeil (chantier 6m-2) — boucle de face, reglable dans l'inspecteur
+    // =========================================================================
+
+    [Header("Sommeil (6m-2)")]
+    [Tooltip("Images de la boucle de sommeil, de face. Le NOMBRE de frames = la " +
+             "taille de ce tableau (regle-la dans l'inspecteur). Vide : la pose " +
+             "courante est conservee comme placeholder.")]
+    [SerializeField] private Sprite[] _sleepFrames;
+    [Tooltip("Duree d'affichage de chaque image de sommeil (secondes).")]
+    [SerializeField, Range(0.03f, 1f)] private float _sleepFrameTime = 0.15f;
+
     public bool IsPlayingDeath { get; private set; }
+
+    /// <summary>Le heros dort-il ? Garde interne : empeche ShowIdle de relever le dormeur.</summary>
+    public bool IsSleeping { get; private set; }
 
     /// <summary>
     /// 6k2 : le sens dans lequel le heros regarde — donc celui de la chute, puisque
@@ -1448,6 +1466,54 @@ public class HeroCombat : MonoBehaviour
         Sprite s = _facingRight ? _deadIdleRight : _deadIdleLeft;
         if (s == null) s = _facingRight ? _deadIdleLeft : _deadIdleRight;
         if (s != null && _sr != null) _sr.sprite = s;
+    }
+
+    // =========================================================================
+    // Sommeil (chantier 6m-2)
+    //
+    // Meme principe que la chute mortelle : on arrete d abord toute coroutine
+    // d anim en cours (StopAllCoroutines), puis on boucle les images de sommeil
+    // jusqu au reveil. L arme est rangee — on ne dort pas l epee a la main.
+    //
+    // Si aucune image n est reglee, la pose courante reste affichee : c est la
+    // pose provisoire de la sous-etape 6m-2a, remplacee par tes frames quand tu
+    // les assignes (6m-3). RestController reste identique dans les deux cas.
+    // =========================================================================
+
+    public void ShowSleeping()
+    {
+        IsSleeping = true;
+        StopAllCoroutines();
+        _activeHitCoroutine = null;
+        SetWeaponVisible(false);
+        _weaponOut = false;
+        _objectOut = false;
+        StartCoroutine(SleepLoop());
+    }
+
+    private IEnumerator SleepLoop()
+    {
+        // Pas d images : on garde le sprite courant (placeholder) et on ne boucle rien.
+        if (_sleepFrames == null || _sleepFrames.Length == 0) yield break;
+
+        int i = 0;
+        while (true)
+        {
+            if (_sr != null && _sleepFrames[i] != null) _sr.sprite = _sleepFrames[i];
+            if (_weaponSr != null) _weaponSr.sprite = null;
+            i = (i + 1) % _sleepFrames.Length;
+            yield return new WaitForSeconds(_sleepFrameTime);
+        }
+    }
+
+    public void StopSleeping()
+    {
+        if (!IsSleeping) return;
+        IsSleeping = false;
+        StopAllCoroutines();
+        // Le retour a l idle est fait par l appelant (HeroController.TeleportToCave
+        // puis SetIdleSprite au reveil) : ce composant ne ressuscite pas un sprite
+        // de combat de lui-meme.
     }
 
     /// <summary>

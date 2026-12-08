@@ -201,6 +201,14 @@ public class StaminaManager : MonoBehaviour
     /// <summary>Verifie si le heros peut attaquer (1 pt minimum).</summary>
     public bool CanAttack() => _current >= 1;
 
+    /// <summary>
+    /// 6m-2 : regeneration pendant le repos (sac de couchage, lit). Publique car
+    /// le repos n est pas un tour de jeu : c est RestController qui la cadence
+    /// (1 point par seconde par defaut). Plafonnee au max par Regen, et publie
+    /// OnStaminaChanged pour la barre.
+    /// </summary>
+    public void GainFromRest(int amount = 1) => Regen(amount);
+
     // =========================================================================
     // Interne
     // =========================================================================

@@ -4,13 +4,21 @@ using System.Collections.Generic;
 /// <summary>
 /// IndoorManager — Transitions MainGrid ↔ Intérieurs Tilemap.
 ///
+/// 6m-1b : PLUSIEURS intérieurs réglables dans l'Inspecteur.
+///   Avant, un seul _indoorContent (CabaneSetup) était partagé par tous les
+///   bâtiments : la tente aurait ouvert l'intérieur de la cabane. Désormais la
+///   liste "Intérieurs" associe un ID logique ("cabane", "tente"...) à son
+///   propre GameObject de contenu. Le spawner lie la position de surface à cet
+///   ID via RegisterBuilding(x, y, id) ; à l'entrée, on active le contenu de
+///   CET ID, et lui seul.
+///
 /// FLOW :
-///   1. SheeperFarmSpawner → RegisterBuilding(surfaceX, surfaceY, "Cabane")
+///   1. Spawner → RegisterBuilding(surfaceX, surfaceY, "cabane" | "tente")
 ///   2. BuildingDoorTrigger → EnterBuilding(x, y)
 ///   3. SceneLoader.EnterIndoor() → masque MainGrid + charge scène Indoor
-///   4. OnIndoorSceneReady → active CabaneSetup + téléporte héros à la porte
-///   5. IndoorExitTrigger (DoorExit) → ExitBuilding() → SceneLoader.ExitIndoor()
-///   6. OnReturnToSurface → masque CabaneSetup + retéléporte en Grid 0
+///   4. OnIndoorSceneReady → active le contenu de l'ID + téléporte héros à la porte
+///   5. Porte (marche ou clic) → ExitBuilding() → SceneLoader.ExitIndoor()
+///   6. OnReturnToSurface → masque le contenu + retéléporte en surface
 /// </summary>
 public class IndoorManager : MonoBehaviour
 {
@@ -18,37 +26,74 @@ public class IndoorManager : MonoBehaviour
 
     // ── Inspector ─────────────────────────────────────────────────────────────
 
-    [Header("Contenu Indoor")]
-    [Tooltip("GO parent de tout le contenu de la cabane (CabaneSetup).\n" +
-             "Contient les 3 Tilemaps + IndoorTilemapGrid + DoorExit.\n" +
-             "Est DÉSACTIVÉ au démarrage et ACTIVÉ quand on entre dans la cabane.")]
-    [SerializeField] private GameObject _indoorContent;
+    /// <summary>
+    /// Un intérieur = un ID logique + un libellé affiché + son GameObject de
+    /// contenu (tilemaps + IndoorTilemapGrid). Le contenu est DÉSACTIVÉ au
+    /// démarrage et ACTIVÉ uniquement quand on entre dans ce bâtiment.
+    /// </summary>
+    [System.Serializable]
+    public class IndoorInterior
+    {
+        [Tooltip("ID logique, passé par le spawner via RegisterBuilding. Ex : \"cabane\", \"tente\".")]
+        public string id = "cabane";
 
-    [Tooltip("Trouvé automatiquement dans _indoorContent — laisser vide.")]
-    [SerializeField] private IndoorTilemapGrid _tilemapGrid;
+        [Tooltip("Libellé affiché dans les tooltips. Ex : \"Cabane du Berger\".")]
+        public string label = "Bâtiment";
 
-    [Header("Fog Indoor")]
-    [Tooltip("Composant IndoorFog sur le même GO ou enfant — crée la grille + fog.")]
+        [Tooltip("GO parent du contenu (3 Tilemaps + IndoorTilemapGrid [+ Devanture]).\n" +
+                 "Doit être dans la scène Indoor, à côté des autres intérieurs.")]
+        public GameObject content;
+    }
+
+    [Header("Intérieurs (+ / − dans l'Inspecteur)")]
+    [Tooltip("Liste des intérieurs disponibles. Ajouter une entrée par bâtiment.\n" +
+             "L'ID doit correspondre à celui passé par le spawner (RegisterBuilding).")]
+    [SerializeField] private List<IndoorInterior> _interiors = new();
+
+    [Header("Fog Indoor (partagé)")]
+    [Tooltip("Composant IndoorFog sur ce GO ou un enfant — régénéré pour chaque intérieur.")]
     [SerializeField] private IndoorFog _indoorFog;
 
-    // ── Registre des bâtiments ────────────────────────────────────────────────
+    // ── Registre des bâtiments (positions de surface, runtime) ──────────────────
 
     private struct Building
     {
         public int surfaceX, surfaceY;
+        public string id;
         public string label;
     }
 
     private readonly List<Building> _buildings = new();
     private Building _active;
 
+    // Contenu + grille de l'intérieur actif (résolus à l'entrée)
+    private GameObject _activeContent;
+    private IndoorTilemapGrid _tilemapGrid;
+
     // ── État ──────────────────────────────────────────────────────────────────
 
     public bool IsIndoor { get; private set; }
 
+    /// <summary>Libellé du bâtiment actif, pour les tooltips (porte de sortie).</summary>
+    public string ActiveLabel =>
+        string.IsNullOrEmpty(_active.label) ? "ce bâtiment" : _active.label;
+
     /// <summary>Pour CaveCellView.OnPointerClick (compatibilité IGridContext).</summary>
     public IGridContext ActiveIndoor =>
         (_tilemapGrid != null && _tilemapGrid.IsReady) ? _tilemapGrid as IGridContext : null;
+
+    /// <summary>
+    /// 6m-1 : la case de SURFACE du batiment actif. La sauvegarde la lit pour
+    /// rejouer l entree au chargement (strict equivalent de
+    /// CaveManager.TryGetActiveEntrance pour la grotte). Faux hors interieur :
+    /// l appelant ne doit alors rien enregistrer.
+    /// </summary>
+    public bool TryGetActiveBuilding(out int surfaceX, out int surfaceY)
+    {
+        surfaceX = _active.surfaceX;
+        surfaceY = _active.surfaceY;
+        return IsIndoor;
+    }
 
     // =========================================================================
     // INIT
@@ -59,22 +104,14 @@ public class IndoorManager : MonoBehaviour
         if (Instance != null && Instance != this) { Destroy(gameObject); return; }
         Instance = this;
 
-        // MASQUER le contenu indoor au démarrage
-        // Les tilemaps ne doivent pas être visibles avant d'entrer dans la cabane
-        if (_indoorContent != null)
-        {
-            _indoorContent.SetActive(false);
-            Debug.Log("[IndoorManager] CabaneSetup masqué au démarrage.");
-        }
-        else
-        {
-            Debug.LogWarning("[IndoorManager] ⚠️ _indoorContent non assigné dans l'Inspector !\n" +
-                             "Assigner le GO 'CabaneSetup' dans le champ 'Indoor Content'.");
-        }
+        // MASQUER tous les contenus d'intérieur au démarrage : aucune tilemap ne
+        // doit être visible avant d'entrer dans le bâtiment correspondant.
+        DeactivateAllInteriors();
 
-        // Découverte auto
-        if (_tilemapGrid == null && _indoorContent != null)
-            _tilemapGrid = _indoorContent.GetComponentInChildren<IndoorTilemapGrid>(true);
+        if (_interiors.Count == 0)
+            Debug.LogWarning("[IndoorManager] ⚠️ Liste 'Intérieurs' vide dans l'Inspector !\n" +
+                             "Ajouter au moins une entrée (id + libellé + contenu).");
+
         if (_indoorFog == null)
             _indoorFog = GetComponentInChildren<IndoorFog>(true);
         if (_indoorFog == null)
@@ -89,27 +126,58 @@ public class IndoorManager : MonoBehaviour
         _buildings.Clear();
         IsIndoor = false;
         _indoorFog?.Clear();
-        _indoorContent?.SetActive(false);
+        DeactivateAllInteriors();
+        _activeContent = null;
         _tilemapGrid = null;
+    }
+
+    private void DeactivateAllInteriors()
+    {
+        foreach (var it in _interiors)
+            if (it != null && it.content != null)
+                it.content.SetActive(false);
+    }
+
+    /// <summary>Retrouve l'intérieur par son ID, avec repli sur le premier si introuvable.</summary>
+    private IndoorInterior ResolveInterior(string id)
+    {
+        foreach (var it in _interiors)
+            if (it != null && it.id == id)
+                return it;
+
+        if (_interiors.Count > 0)
+        {
+            Debug.LogWarning($"[IndoorManager] Aucun intérieur d'id \"{id}\" — " +
+                             $"repli sur \"{_interiors[0].id}\".");
+            return _interiors[0];
+        }
+        return null;
     }
 
     // =========================================================================
     // ENREGISTREMENT DES BÂTIMENTS
     // =========================================================================
 
-    public void RegisterBuilding(int surfaceX, int surfaceY, string label = "Bâtiment")
+    public void RegisterBuilding(int surfaceX, int surfaceY, string id = "")
     {
-        // Éviter les doublons (SheeperFarmSpawner peut appeler 2× si OnGridExtended)
+        // Éviter les doublons (un spawner peut appeler 2× sur OnGridExtended)
         foreach (var b in _buildings)
             if (b.surfaceX == surfaceX && b.surfaceY == surfaceY) return;
+
+        var interior = ResolveInterior(id);
+        string label = interior != null
+            ? interior.label
+            : (string.IsNullOrEmpty(id) ? "Bâtiment" : id);
 
         _buildings.Add(new Building
         {
             surfaceX = surfaceX,
             surfaceY = surfaceY,
+            id = id,
             label = label
         });
-        Debug.Log($"[IndoorManager] Bâtiment enregistré : ({surfaceX},{surfaceY}) \"{label}\"");
+        Debug.Log($"[IndoorManager] Bâtiment enregistré : ({surfaceX},{surfaceY}) " +
+                  $"id=\"{id}\" label=\"{label}\"");
     }
 
     // =========================================================================
@@ -120,14 +188,21 @@ public class IndoorManager : MonoBehaviour
     {
         if (IsIndoor) { Debug.Log("[IndoorManager] Déjà en intérieur."); return; }
 
-        // Trouver le bâtiment
+        // ── Trouver le bâtiment ─────────────────────────────────────────────
+        // 1) Correspondance EXACTE : la case cliquée EST la porte enregistrée.
+        //    Avec plusieurs bâtiments, c'est ce qui lève toute ambiguïté.
         Building? found = null;
         foreach (var b in _buildings)
-        {
-            if (Mathf.Abs(b.surfaceX - surfaceX) <= 1 &&
-                Mathf.Abs(b.surfaceY - surfaceY) <= 2)
-            { found = b; break; }
-        }
+            if (b.surfaceX == surfaceX && b.surfaceY == surfaceY) { found = b; break; }
+
+        // 2) Proximité (clic approximatif / approche du héros).
+        if (!found.HasValue)
+            foreach (var b in _buildings)
+                if (Mathf.Abs(b.surfaceX - surfaceX) <= 1 &&
+                    Mathf.Abs(b.surfaceY - surfaceY) <= 2)
+                { found = b; break; }
+
+        // 3) Bâtiment unique : tolérance historique.
         if (!found.HasValue && _buildings.Count == 1) found = _buildings[0];
 
         if (!found.HasValue)
@@ -138,6 +213,16 @@ public class IndoorManager : MonoBehaviour
         }
         _active = found.Value;
 
+        // ── Résoudre le contenu intérieur de CE bâtiment ────────────────────
+        var interior = ResolveInterior(_active.id);
+        _activeContent = interior?.content;
+        if (_activeContent == null)
+        {
+            Debug.LogError($"[IndoorManager] ❌ Intérieur \"{_active.id}\" sans contenu " +
+                           $"assigné dans l'Inspector — entrée annulée.");
+            return;
+        }
+
         // Charger la scène Indoor additivement → masque MainGrid
         SceneLoader.Instance?.EnterIndoor();
 
@@ -146,7 +231,7 @@ public class IndoorManager : MonoBehaviour
 
         IsIndoor = true;
         _leftDoorCellOnce = false;   // voir Update() : sortie en marchant sur la porte
-        Debug.Log($"[IndoorManager] ► Entrée {_active.label}...");
+        Debug.Log($"[IndoorManager] ► Entrée {_active.label} (id={_active.id})...");
     }
 
     // =========================================================================
@@ -198,21 +283,22 @@ public class IndoorManager : MonoBehaviour
         EventBus.Unsubscribe<OnZoneTransitionComplete>(OnIndoorSceneReady);
         if (e.Zone != SceneLoader.ZoneScene.Indoor) return;
 
-        // Activer le contenu indoor (tilemaps visibles)
-        if (_indoorContent != null)
+        // Activer le contenu indoor de l'intérieur actif (tilemaps visibles)
+        if (_activeContent != null)
         {
-            _indoorContent.SetActive(true);
-            Debug.Log("[IndoorManager] CabaneSetup activé.");
+            _activeContent.SetActive(true);
+            Debug.Log($"[IndoorManager] Contenu \"{_active.id}\" activé.");
         }
 
-        // Retrouver IndoorTilemapGrid si besoin
-        if (_tilemapGrid == null && _indoorContent != null)
-            _tilemapGrid = _indoorContent.GetComponentInChildren<IndoorTilemapGrid>(true);
+        // Retrouver IndoorTilemapGrid dans CE contenu
+        _tilemapGrid = _activeContent != null
+            ? _activeContent.GetComponentInChildren<IndoorTilemapGrid>(true)
+            : null;
 
         if (_tilemapGrid == null)
         {
-            Debug.LogError("[IndoorManager] ❌ IndoorTilemapGrid introuvable dans CabaneSetup !\n" +
-                           "Vérifier que TileMapGrid a le script IndoorTilemapGrid.");
+            Debug.LogError($"[IndoorManager] ❌ IndoorTilemapGrid introuvable dans le contenu " +
+                           $"\"{_active.id}\" !\nVérifier que la TileMapGrid porte le script.");
             return;
         }
 
@@ -245,9 +331,9 @@ public class IndoorManager : MonoBehaviour
     {
         if (!IsIndoor) return;
 
-        // Masquer le contenu indoor + nettoyer le fog
+        // Masquer le contenu indoor actif + nettoyer le fog
         _indoorFog?.Clear();
-        _indoorContent?.SetActive(false);
+        if (_activeContent != null) _activeContent.SetActive(false);
 
         // Décharger la scène Indoor
         SceneLoader.Instance?.ExitIndoor();
