@@ -113,12 +113,7 @@ public class HeroCombat : MonoBehaviour
     // Calque arme + arme courante
     // =========================================================================
 
-    [Header("=== Calque arme ===")]
-    [Tooltip("SpriteRenderer enfant qui affiche l arme par-dessus le corps. " +
-             "Laisser vide = cherché via un enfant nommé 'WeaponLayer'.")]
-    [SerializeField] private SpriteRenderer _weaponSr;
-    [Tooltip("Arme équipée par défaut (dague). Fournit les sprites du calque arme.")]
-    [SerializeField] private WeaponVisualSet _weapon;
+    // HC-c1 : calque arme (_weaponSr) + visuel d'arme (_weapon) deplaces sur HeroSpriteAnimator.
 
     [Header("=== Sélection d'armes (touche E / bouton HUD) ===")]
     [Tooltip("Profil de l ARC (dégaine/rengaine propres + calque arme). Épée = tableaux de " +
@@ -131,12 +126,9 @@ public class HeroCombat : MonoBehaviour
     private HeroWeaponProfile _javelin = new HeroWeaponProfile
     { label = "Javelot", range = 3, damageHearts = 1f, projectile = ProjectileType.HeroJavelin };
 
-    [Header("=== Javelot planté (récupérable) ===")]
-    [Tooltip("ItemData de l item FIXE planté (javelot au sol). Assigne l asset Javelot ici.")]
-    [SerializeField] private ItemData _javelinPlantedItem;
-    [Tooltip("Probabilité que le javelot reste planté (récupérable) au lieu de se casser, " +
-             "quand il n atteint pas d ennemi. 0.5 = 50%.")]
-    [SerializeField, Range(0f, 1f)] private float _javelinPlantChance = 0.5f;
+    // HC-b : le javelot planté (_javelinPlantedItem/_javelinPlantChance) est parti sur
+    // HeroRangedCombat avec TryPlantJavelin. La RECUPERATION (CanRecoverJavelin/
+    // TryRecoverJavelin) reste ici : elle touche le profil d'ammo _javelin.
 
     // =========================================================================
     // Objets deposables (categorie Objets) - selection F, bascule categorie D
@@ -154,39 +146,8 @@ public class HeroCombat : MonoBehaviour
     [Tooltip("Logo affiché sur la barre d'ARME quand l'épée est sélectionnée (sans compteur).")]
     [SerializeField] private Sprite _swordIcon;
 
-    [Header("Anim corps degaine/rengaine OBJETS (PARTAGEE - differente des armes)")]
-    [Tooltip("Frames du CORPS pour degainer un objet (identiques pour tous les objets).")]
-    [SerializeField] private Sprite[] _objectDrawRight;
-    [SerializeField] private Sprite[] _objectDrawLeft;
-    [Tooltip("Frames du CORPS pour rengainer un objet.")]
-    [SerializeField] private Sprite[] _objectSheathRight;
-    [SerializeField] private Sprite[] _objectSheathLeft;
 
-    // =========================================================================
-    // Sprites du CORPS (catégorie une main) — redimensionnables
-    // =========================================================================
-
-    [Header("=== Dégaine (corps) ===")]
-    [SerializeField] private Sprite[] _drawRight = new Sprite[6];
-    [SerializeField] private Sprite[] _drawLeft = new Sprite[6];
-
-    [Header("=== Attaque 1 (corps) ===")]
-    [SerializeField] private Sprite[] _attack1Right = new Sprite[7];
-    [SerializeField] private Sprite[] _attack1Left = new Sprite[7];
-
-    [Header("=== Attaque 2 (corps) ===")]
-    [SerializeField] private Sprite[] _attack2Right = new Sprite[9];
-    [SerializeField] private Sprite[] _attack2Left = new Sprite[9];
-
-    [Header("=== Rengaine (corps) ===")]
-    [SerializeField] private Sprite[] _sheathRight = new Sprite[6];
-    [SerializeField] private Sprite[] _sheathLeft = new Sprite[6];
-
-    [Header("=== Heurt (corps) — même anim, armé ou non ===")]
-    [Tooltip("Un seul heurt de corps. Quand le héros est armé, le calque arme (heurt " +
-             "de l arme du WeaponVisualSet) est ajouté par-dessus ; désarmé, corps seul.")]
-    [SerializeField] private Sprite[] _hitRight = new Sprite[6];
-    [SerializeField] private Sprite[] _hitLeft = new Sprite[6];
+    // HC-c1 : tous les sprites de corps (degaine/attaque1/attaque2/rengaine/heurt) deplaces sur HeroSpriteAnimator.
 
     // =========================================================================
     // Mort du heros (chantier ⑥ 6k1)
@@ -199,15 +160,8 @@ public class HeroCombat : MonoBehaviour
     // Une seule serie suffit pour commencer : si tu ne renseignes que la droite ou
     // que la gauche, elle sert dans les deux sens.
 
-    [Header("Mort")]
-    [Tooltip("Chute mortelle, tournee vers la droite.")]
-    [SerializeField] private Sprite[] _deathRight;
-
-    [Tooltip("Chute mortelle, tournee vers la gauche. Laisse vide pour reutiliser la droite.")]
-    [SerializeField] private Sprite[] _deathLeft;
-
-    [Tooltip("Duree d une image de la chute. Plus lent qu un heurt : on veut la voir.")]
-    [SerializeField, Range(0.04f, 0.40f)] private float _deathFrameTime = 0.12f;
+    // HC-a : les sprites de mort (_deathRight/_deathLeft/_deathFrameTime) sont partis
+    // sur HeroPoses, avec dead-idle et sommeil.
 
     // =========================================================================
     // Frames de heurt (1-based) et timings
@@ -219,12 +173,7 @@ public class HeroCombat : MonoBehaviour
     [Tooltip("Frame de l attaque 2 où les dégâts sont infligés.")]
     [SerializeField, Min(1)] private int _attack2HitFrame = 7;
 
-    [Header("=== Timing ===")]
-    [SerializeField, Range(0.03f, 0.12f)] private float _hitFrameTime = 0.06f;
-    [SerializeField, Range(0.04f, 0.15f)] private float _drawFrameTime = 0.08f;
-    [SerializeField, Range(0.04f, 0.12f)] private float _attack1FrameTime = 0.07f;
-    [SerializeField, Range(0.04f, 0.12f)] private float _attack2FrameTime = 0.06f;
-    [SerializeField, Range(0.04f, 0.15f)] private float _sheathFrameTime = 0.08f;
+    // HC-c1 : timings d'anim combat deplaces sur HeroSpriteAnimator.
 
     [Header("=== Avancée d attaque (haut/bas uniquement) ===")]
     [Tooltip("Le héros avance vers l ennemi pendant l attaque, comme les ennemis qui " +
@@ -242,8 +191,6 @@ public class HeroCombat : MonoBehaviour
 
     /// <summary>Arme actuellement SÉLECTIONNÉE. Épée par défaut.</summary>
     public HeroWeapon CurrentWeapon { get; private set; } = HeroWeapon.Sword;
-    /// <summary>Une arme est-elle DÉGAINÉE via la sélection (hors combat) ?</summary>
-    private bool _weaponOut = false;
 
     /// <summary>Une arme à distance (arc/javelot) est-elle équipée ?</summary>
     public bool IsRangedEquipped =>
@@ -255,11 +202,10 @@ public class HeroCombat : MonoBehaviour
       : CurrentWeapon == HeroWeapon.Bow ? (_bow != null ? _bow.range : 4)
       : 1;
 
-    /// <summary>Overlay de visée (arc/javelot) affiché ? Basculé par clic sur le héros,
-    /// état MÉMORISÉ à travers les switchs d'arme. Lu par le composant de visée.</summary>
-    public bool AimOverlayEnabled { get; private set; } = false;
-    public void ToggleAimOverlay() { AimOverlayEnabled = !AimOverlayEnabled; }
-    public void DisableAimOverlay() { AimOverlayEnabled = false; }
+    // HC-b : overlay de visée déplacé sur HeroRangedCombat. Façade ci-dessous.
+    public bool AimOverlayEnabled => _ranged != null && _ranged.AimOverlayEnabled;
+    public void ToggleAimOverlay() => _ranged?.ToggleAimOverlay();
+    public void DisableAimOverlay() => _ranged?.DisableAimOverlay();
 
     // =========================================================================
     // Categorie de selection + objets deposables : etat, selection, pose
@@ -272,7 +218,6 @@ public class HeroCombat : MonoBehaviour
     public int CurrentDeployableIndex { get; private set; } = 0;
 
     /// <summary>Un objet deposable est-il tenu (sorti) via la selection ?</summary>
-    private bool _objectOut = false;
 
     /// <summary>Un objet a-t-il deja ete pose/lance CE TOUR (1 max, avant l'action) ?</summary>
     private bool _deployUsedThisTurn = false;
@@ -332,12 +277,12 @@ public class HeroCombat : MonoBehaviour
         if (target == SelectionCategory.Weapons)
         {
             yield return StartCoroutine(DrawWeaponMemorized(right));
-            _weaponOut = true; _objectOut = false;
+            _anim.WeaponOut = true; _anim.ObjectOut = false;
         }
         else
         {
             yield return StartCoroutine(DrawObjectMemorized(right));
-            _objectOut = true; _weaponOut = false;
+            _anim.ObjectOut = true; _anim.WeaponOut = false;
         }
         SetLocked(false);
         PublishSelection();
@@ -350,7 +295,7 @@ public class HeroCombat : MonoBehaviour
         yield return StartCoroutine(SheatheCurrentVisible(right)); // categorie Objets
         CurrentDeployableIndex = (CurrentDeployableIndex + 1) % _deployables.Length;
         yield return StartCoroutine(DrawObjectMemorized(right));
-        _objectOut = true;
+        _anim.ObjectOut = true;
         SetLocked(false);
         PublishSelection();
     }
@@ -360,24 +305,24 @@ public class HeroCombat : MonoBehaviour
     {
         if (Category == SelectionCategory.Weapons)
         {
-            if (_weaponOut || IsInCombat)
+            if (_anim.WeaponOut || IsInCombat)
             {
                 GetSelProfile(CurrentWeapon, right, out _, out var sheathBody, out var layer);
                 var sheathLayer = LayerArr(layer, right, s => s.sheathRight, s => s.sheathLeft);
                 SetWeaponVisible(true);
-                yield return StartCoroutine(PlayAnim(sheathBody, sheathLayer, _sheathFrameTime));
+                yield return StartCoroutine(_anim.PlayAnim(sheathBody, sheathLayer, _anim.SheathFrameTime));
             }
         }
         else
         {
-            if (_objectOut)
+            if (_anim.ObjectOut)
             {
                 var p = CurrentDeployable;
-                var sBody = right ? _objectSheathRight : _objectSheathLeft; // anim CORPS partagee
+                var sBody = _anim.ObjectSheath(right); // anim CORPS partagee
                 var vis = p != null ? p.visual : null;                      // calque OBJET (asset)
                 var sLayer = vis != null ? (right ? vis.sheathRight : vis.sheathLeft) : null;
                 SetWeaponVisible(true);
-                yield return StartCoroutine(PlayAnim(sBody, sLayer, _sheathFrameTime));
+                yield return StartCoroutine(_anim.PlayAnim(sBody, sLayer, _anim.SheathFrameTime));
             }
         }
     }
@@ -387,18 +332,18 @@ public class HeroCombat : MonoBehaviour
         GetSelProfile(CurrentWeapon, right, out var drawBody, out _, out var layer2);
         var drawLayer = LayerArr(layer2, right, s => s.drawRight, s => s.drawLeft);
         SetWeaponVisible(true);
-        yield return StartCoroutine(PlayAnim(drawBody, drawLayer, _drawFrameTime));
+        yield return StartCoroutine(_anim.PlayAnim(drawBody, drawLayer, _anim.DrawFrameTime));
     }
 
     private IEnumerator DrawObjectMemorized(bool right)
     {
         var p = CurrentDeployable;
         if (p == null) { SetWeaponVisible(false); yield break; }
-        var dBody = right ? _objectDrawRight : _objectDrawLeft;        // anim CORPS partagee
+        var dBody = _anim.ObjectDraw(right);        // anim CORPS partagee
         var vis = p.visual;                                            // calque OBJET (asset)
         var dLayer = vis != null ? (right ? vis.drawRight : vis.drawLeft) : null;
         SetWeaponVisible(true);
-        yield return StartCoroutine(PlayAnim(dBody, dLayer, _drawFrameTime));
+        yield return StartCoroutine(_anim.PlayAnim(dBody, dLayer, _anim.DrawFrameTime));
     }
 
     // ----- Barre d'interface (icone + compteur) selon la selection ------------
@@ -555,9 +500,9 @@ public class HeroCombat : MonoBehaviour
         SetLocked(true);
         bool right = _facingRight;
         Category = SelectionCategory.Weapons;
-        _objectOut = false;   // l'objet a ete deploye : plus en main (pas de rengaine)
+        _anim.ObjectOut = false;   // l'objet a ete deploye : plus en main (pas de rengaine)
         yield return StartCoroutine(DrawWeaponMemorized(right));   // degaine l'arme memorisee
-        _weaponOut = true;
+        _anim.WeaponOut = true;
         SetLocked(false);
         PublishSelection();
     }
@@ -615,7 +560,7 @@ public class HeroCombat : MonoBehaviour
         GameModeConfig.Instance != null && GameModeConfig.Instance.CheatInfiniteAmmo;
 
     /// <summary>Peut-on tirer côté munitions ? (infini OU stock > 0)</summary>
-    private bool HasAmmo()
+    public bool HasAmmo()
     {
         if (IsInfiniteAmmo()) return true;
         var p = CurrentRangedProfile;
@@ -630,7 +575,7 @@ public class HeroCombat : MonoBehaviour
             foreach (var d in _deployables) if (d != null) d.currentAmmo = d.maxAmmo;
     }
 
-    private void ConsumeAmmo()
+    public void ConsumeAmmo()
     {
         if (IsInfiniteAmmo()) return;
         var p = CurrentRangedProfile;
@@ -676,7 +621,9 @@ public class HeroCombat : MonoBehaviour
     private bool _useAttack2Next = false;
     private Sprite _combatIdleBody = null;
     private Sprite _combatIdleWeapon = null;
-    private SpriteRenderer _sr;
+    private HeroPoses _poses;                 // HC-a : poses (mort / dead-idle / sommeil)
+    private HeroRangedCombat _ranged;         // HC-b : tir (arc / javelot) + overlay de visée
+    private HeroSpriteAnimator _anim;         // HC-c1 : autorite du rendu / animations
     private EnemyInstance _currentEnemy;
     private Coroutine _activeHitCoroutine;
 
@@ -685,7 +632,7 @@ public class HeroCombat : MonoBehaviour
     private bool _lunging = false;
 
     /// <summary>Permet de changer l arme plus tard (équipement).</summary>
-    public void SetWeapon(WeaponVisualSet weapon) => _weapon = weapon;
+    public void SetWeapon(WeaponVisualSet weapon) => _anim?.SetWeapon(weapon);
 
     // =========================================================================
 
@@ -697,13 +644,13 @@ public class HeroCombat : MonoBehaviour
 
     private void Start()
     {
-        _sr = GetComponent<SpriteRenderer>();
-        if (_weaponSr == null)
-        {
-            var wl = transform.Find("WeaponLayer");
-            if (wl != null) _weaponSr = wl.GetComponent<SpriteRenderer>();
-        }
-        SetWeaponVisible(false); // désarmé au repos
+        _anim = GetComponent<HeroSpriteAnimator>();          // HC-c1
+        if (_anim == null) Debug.LogError("[HeroCombat] HeroSpriteAnimator manquant sur le GO!");
+        _poses = GetComponent<HeroPoses>();                  // HC-a
+        if (_poses == null) Debug.LogError("[HeroCombat] HeroPoses manquant sur le GO!");
+        _ranged = GetComponent<HeroRangedCombat>();          // HC-b
+        if (_ranged == null) Debug.LogError("[HeroCombat] HeroRangedCombat manquant sur le GO!");
+        SetWeaponVisible(false); // désarmé au repos (via facade -> animateur)
         InitAmmo();
         PublishBothBars();
     }
@@ -747,12 +694,12 @@ public class HeroCombat : MonoBehaviour
         }
 
         // Anti-glitch : des que le héros se déplace, on range le calque tenu (arme OU objet).
-        if ((_weaponOut || _objectOut) && !IsInCombat && !IsAnimating
+        if ((_anim.WeaponOut || _anim.ObjectOut) && !IsInCombat && !IsAnimating
             && HeroState.Instance != null && HeroState.Instance.IsMoving)
         {
             SetWeaponVisible(false);
-            _weaponOut = false;
-            _objectOut = false;
+            _anim.WeaponOut = false;
+            _anim.ObjectOut = false;
         }
     }
 
@@ -808,25 +755,25 @@ public class HeroCombat : MonoBehaviour
         bool lookRight = attackFromRight;
 
         // Un seul heurt de corps. Armé → on ajoute le calque arme ; désarmé → corps seul.
-        Sprite[] body = lookRight ? _hitRight : _hitLeft;
+        Sprite[] body = _anim.SwordHit(lookRight);
         Sprite[] weapon;
         if (IsInCombat)
         {
-            weapon = WeaponArr(lookRight, w => w.hitRight, w => w.hitLeft);
+            weapon = _anim.WeaponArr(lookRight, w => w.hitRight, w => w.hitLeft);
             SetWeaponVisible(true);
         }
         else
         {
             weapon = null;
             SetWeaponVisible(false);
-            _weaponOut = false; // le heurt désarmé range la pose de sélection
+            _anim.WeaponOut = false; // le heurt désarmé range la pose de sélection
         }
 
         int n = body != null ? body.Length : 0;
         for (int i = 0; i < n; i++)
         {
             SetFrame(body, weapon, i);
-            yield return new WaitForSeconds(_hitFrameTime);
+            yield return new WaitForSeconds(_anim.HitFrameTime);
         }
 
         // Restaurer l idle
@@ -917,12 +864,12 @@ public class HeroCombat : MonoBehaviour
         // 1) Rengainer l arme actuellement VISIBLE : soit une arme à distance sortie (sélection),
         //    soit l arme de combat affichée (en combat, l épée est dégainée). L épée hors combat
         //    n est pas "sortie" → rien à rengainer.
-        if (_weaponOut || IsInCombat)
+        if (_anim.WeaponOut || IsInCombat)
         {
             GetSelProfile(CurrentWeapon, right, out _, out var sheathBody, out var layer);
             var sheathLayer = LayerArr(layer, right, s => s.sheathRight, s => s.sheathLeft);
             SetWeaponVisible(true);
-            yield return StartCoroutine(PlayAnim(sheathBody, sheathLayer, _sheathFrameTime));
+            yield return StartCoroutine(_anim.PlayAnim(sheathBody, sheathLayer, _anim.SheathFrameTime));
         }
 
         // 2) Avancer TOUJOURS d une arme : épée → arc → javelot → épée. (On n était PAS déjà
@@ -936,8 +883,8 @@ public class HeroCombat : MonoBehaviour
         GetSelProfile(CurrentWeapon, right, out var drawBody, out _, out var layer2);
         var drawLayer = LayerArr(layer2, right, s => s.drawRight, s => s.drawLeft);
         SetWeaponVisible(true);
-        yield return StartCoroutine(PlayAnim(drawBody, drawLayer, _drawFrameTime));
-        _weaponOut = true;
+        yield return StartCoroutine(_anim.PlayAnim(drawBody, drawLayer, _anim.DrawFrameTime));
+        _anim.WeaponOut = true;
 
         SetLocked(false);
         // Action gratuite : PAS de NotifyActionComplete.
@@ -967,9 +914,9 @@ public class HeroCombat : MonoBehaviour
                 layer = _javelin?.weapon;
                 break;
             default: // Sword — réutilise les tableaux de corps existants + WeaponVisualSet
-                drawBody = right ? _drawRight : _drawLeft;
-                sheathBody = right ? _sheathRight : _sheathLeft;
-                layer = _weapon;
+                drawBody = _anim.SwordDraw(right);
+                sheathBody = _anim.SwordSheath(right);
+                layer = _anim.MeleeWeaponVisual;
                 break;
         }
     }
@@ -992,125 +939,10 @@ public class HeroCombat : MonoBehaviour
     // CONSOMME le tour (OnHeroActionComplete) → tour ennemi / activation du combat. Dégâts
     // appliqués à l ennemi à l IMPACT (onHit au landing), en DEMI-CŒURS. La révélation
     // (javelot) et le shake d arbre (arc) viendront à la sous-étape suivante.
-    private bool _projectileInFlight;
-
-    /// Déclenché par HeroController quand on clique une case à portée avec arc/javelot équipé.
-    public void FireRanged(Vector2Int cell, Vector3 toWorld)
-    {
-        if (!CanFireNow()) return;
-        if (!HasAmmo())
-        {
-            EventBus.Publish(new OnAmmoEmpty()); // feedback « plus de munitions », pas de tir
-            return;
-        }
-        StartCoroutine(FireRoutine(cell, toWorld));
-    }
-
-    private bool CanFireNow()
-    {
-        if (IsAnimating) return false;
-        var hs = HeroState.Instance;
-        if (hs == null || !hs.CanMove) return false;
-        var tm = TurnManager.Instance;
-        if (tm != null && tm.IsActive && !tm.IsHeroTurn) return false;
-        return true;
-    }
-
-    private IEnumerator FireRoutine(Vector2Int cell, Vector3 toWorld)
-    {
-        SetLocked(true);
-        ConsumeAmmo(); // décrémente le stock + rafraîchit la barre (sauf cheat infini)
-
-        Vector3 origin = transform.position;
-        _facingRight = toWorld.x >= origin.x;
-        HeroController.Instance?.SetIdleFacing(_facingRight);
-
-        GetRangedStats(CurrentWeapon, out ProjectileType projType, out int dmgHalves);
-
-        Vector2 dir = ((Vector2)(toWorld - origin));
-        if (dir.sqrMagnitude > 0.0001f) dir.Normalize(); else dir = Vector2.right;
-
-        // 1) Petit recul (windup).
-        float t = 0f, windup = 0.10f;
-        while (t < windup)
-        {
-            t += Time.deltaTime;
-            float p = Mathf.Sin((t / windup) * Mathf.PI * 0.5f);
-            transform.position = origin - (Vector3)(dir * (_attackLunge * 0.35f) * p);
-            yield return null;
-        }
-
-        // 2) Élan vers la cible + tir du projectile au pic.
-        _projectileInFlight = true;
-        bool fired = false;
-        t = 0f; float lungeDur = 0.16f;
-        while (t < lungeDur)
-        {
-            t += Time.deltaTime;
-            float p = t / lungeDur;
-            transform.position = origin + (Vector3)(dir * _attackLunge * Mathf.Sin(p * Mathf.PI));
-            if (!fired && p >= 0.5f)
-            {
-                fired = true;
-                Vector3 from = transform.position;
-                ProjectileLauncher.Fire(projType, from, toWorld, 0,
-                    () => OnProjectileLanded(cell, dmgHalves, CurrentWeapon));
-            }
-            yield return null;
-        }
-        transform.position = origin; // retour net à la case
-
-        // 3) Attendre l impact (onHit) avant de rendre la main — l ennemi encaisse d abord.
-        float wait = 0f;
-        while (_projectileInFlight && wait < 3f) { wait += Time.deltaTime; yield return null; }
-
-        SetLocked(false);
-        NotifyActionComplete(); // le tir consomme le tour
-    }
-
-    private void OnProjectileLanded(Vector2Int cell, int dmgHalves, HeroWeapon weapon)
-    {
-        _projectileInFlight = false;
-
-        // 1) Effet d'impact selon l'arme, AVANT la réaction ennemie.
-        //    Javelot → révèle la case d'impact (propagation minesweeper incluse).
-        //    Arc     → shake l'arbre caché touché (aucune révélation).
-        if (weapon == HeroWeapon.Javelin)
-            RevealImpactCell(cell);
-        else if (weapon == HeroWeapon.Bow)
-            ShakeImpactCell(cell);
-
-        // 2) Dégâts si un ennemi (instance) est sur la case d'impact.
-        var enemy = EnemyAtCell(cell);
-        if (enemy != null && !enemy.IsDead)
-        {
-            // Origine du tir = case du héros → l ennemi fuit/enquête depuis cette direction s il
-            // ne nous a pas repérés (tour d enquête géré dans EnemyInstance/EnemyBehaviour).
-            Vector2Int shotOrigin = HeroController.Instance != null
-                ? HeroController.Instance.GridPosition
-                : new Vector2Int(enemy.GridX, enemy.GridY);
-            enemy.ReceiveRangedAttack(dmgHalves, shotOrigin);
-        }
-
-        // 3) Javelot planté récupérable : s'il n'a PAS touché d'ennemi, chance de rester planté.
-        if (weapon == HeroWeapon.Javelin && enemy == null)
-            TryPlantJavelin(cell);
-    }
-
-    // ─── Javelot planté récupérable ───────────────────────────────────────────
-    private void TryPlantJavelin(Vector2Int cell)
-    {
-        if (_javelinPlantedItem == null) return;
-        if (LootSystem.Instance == null) return;
-        if (Random.value > _javelinPlantChance) return; // cassé → perdu
-
-        var grid = ActiveGrid.Current;
-        if (grid == null) return;
-        Vector3 world = grid.GridToWorld(cell.x, cell.y);
-        var c = grid.GetCell(cell.x, cell.y);
-        BiomeType biome = c != null ? c.Biome : BiomeType.Forest;
-        LootSystem.Instance.SpawnFixedGroundItem(_javelinPlantedItem, 1, world, biome);
-    }
+    // HC-b : le tir (FireRanged + sequence + impact + javelot plante) est parti
+    // sur HeroRangedCombat. Facade ci-dessous ; les services (munitions, stats,
+    // SetLocked, NotifyActionComplete...) restent exposes par le coeur.
+    public void FireRanged(Vector2Int cell, Vector3 toWorld) => _ranged?.FireRanged(cell, toWorld);
 
     /// <summary>Peut-on encore récupérer un javelot ? (stock pas plein). Utilisé pour bloquer
     /// la collecte AVANT l'animation si on est au max.</summary>
@@ -1128,38 +960,10 @@ public class HeroCombat : MonoBehaviour
         return true;
     }
 
-    /// <summary>Javelot : révèle la case d'impact si elle est cachée (propagation minesweeper
-    /// incluse via ActiveGrid.RevealCell, comme un clic de révélation). Unifié surface/arène/grotte.</summary>
-    private void RevealImpactCell(Vector2Int cell)
-    {
-        var grid = ActiveGrid.Current;
-        if (grid == null) return;
-        if (!grid.IsInBounds(cell.x, cell.y)) return;
-
-        var c = grid.GetCell(cell.x, cell.y);
-        if (c == null || c.IsRevealed) return; // déjà révélée → rien
-
-        grid.RevealCell(cell.x, cell.y);
-        if (grid is UndergroundGrid)
-            UndergroundCellView.RefreshAllViews();
-    }
-
-    /// <summary>Arc : shake l'arbre caché sur la case d'impact (forêt/plage), sans révélation.
-    /// Ne fait rien si la case n'est pas un arbre caché shakable.</summary>
-    private void ShakeImpactCell(Vector2Int cell)
-    {
-        EnemyRoamingSystem.Instance?.ShakeHiddenCell(cell.x, cell.y);
-    }
-
-    private EnemyInstance EnemyAtCell(Vector2Int cell)
-    {
-        foreach (var e in EnemyInstance.All)
-            if (e != null && !e.IsDead && e.GridX == cell.x && e.GridY == cell.y)
-                return e;
-        return null;
-    }
-
-    private void GetRangedStats(HeroWeapon w, out ProjectileType projType, out int dmgHalves)
+    // HC-b : RevealImpactCell / ShakeImpactCell / EnemyAtCell sont partis sur
+    // HeroRangedCombat (effets d'impact, ranged-only). GetRangedStats reste
+    // (lit les profils _bow/_javelin du coeur) et est expose.
+    public void GetRangedStats(HeroWeapon w, out ProjectileType projType, out int dmgHalves)
     {
         HeroWeaponProfile p = (w == HeroWeapon.Javelin) ? _javelin : _bow;
         if (p != null)
@@ -1182,16 +986,16 @@ public class HeroCombat : MonoBehaviour
     {
         SetLocked(true);
         IsInCombat = true;
-        _weaponOut = false; // la sélection cède la main au combat
+        _anim.WeaponOut = false; // la sélection cède la main au combat
 
         // La dégaine fait apparaître l arme.
         SetWeaponVisible(true);
-        Sprite[] drawBody = _facingRight ? _drawRight : _drawLeft;
-        Sprite[] drawWeapon = WeaponArr(_facingRight, w => w.drawRight, w => w.drawLeft);
-        yield return StartCoroutine(PlayAnim(drawBody, drawWeapon, _drawFrameTime));
+        Sprite[] drawBody = _anim.SwordDraw(_facingRight);
+        Sprite[] drawWeapon = _anim.WeaponArr(_facingRight, w => w.drawRight, w => w.drawLeft);
+        yield return StartCoroutine(_anim.PlayAnim(drawBody, drawWeapon, _anim.DrawFrameTime));
 
-        _combatIdleBody = GetLast(drawBody);
-        _combatIdleWeapon = GetLast(drawWeapon);
+        _combatIdleBody = _anim.GetLast(drawBody);
+        _combatIdleWeapon = _anim.GetLast(drawWeapon);
         ShowIdle();
 
         yield return StartCoroutine(RunAttack(enemy));
@@ -1220,17 +1024,17 @@ public class HeroCombat : MonoBehaviour
 
         if (!_useAttack2Next)
         {
-            body = _facingRight ? _attack1Right : _attack1Left;
-            weapon = WeaponArr(_facingRight, w => w.attack1Right, w => w.attack1Left);
-            ft = _attack1FrameTime;
+            body = _anim.SwordAttack1(_facingRight);
+            weapon = _anim.WeaponArr(_facingRight, w => w.attack1Right, w => w.attack1Left);
+            ft = _anim.Attack1FrameTime;
             hitFrame = _attack1HitFrame;
             _useAttack2Next = true;
         }
         else
         {
-            body = _facingRight ? _attack2Right : _attack2Left;
-            weapon = WeaponArr(_facingRight, w => w.attack2Right, w => w.attack2Left);
-            ft = _attack2FrameTime;
+            body = _anim.SwordAttack2(_facingRight);
+            weapon = _anim.WeaponArr(_facingRight, w => w.attack2Right, w => w.attack2Left);
+            ft = _anim.Attack2FrameTime;
             hitFrame = _attack2HitFrame;
             _useAttack2Next = false;
         }
@@ -1298,13 +1102,13 @@ public class HeroCombat : MonoBehaviour
     {
         SetLocked(true);
 
-        Sprite[] sheathBody = _facingRight ? _sheathRight : _sheathLeft;
-        Sprite[] sheathWeapon = WeaponArr(_facingRight, w => w.sheathRight, w => w.sheathLeft);
-        yield return StartCoroutine(PlayAnim(sheathBody, sheathWeapon, _sheathFrameTime));
+        Sprite[] sheathBody = _anim.SwordSheath(_facingRight);
+        Sprite[] sheathWeapon = _anim.WeaponArr(_facingRight, w => w.sheathRight, w => w.sheathLeft);
+        yield return StartCoroutine(_anim.PlayAnim(sheathBody, sheathWeapon, _anim.SheathFrameTime));
 
         IsInCombat = false;
         _currentEnemy = null;
-        _weaponOut = false;
+        _anim.WeaponOut = false;
         SetWeaponVisible(false); // arme rangée
 
         SetLocked(false);
@@ -1318,7 +1122,7 @@ public class HeroCombat : MonoBehaviour
     // Signal TurnManager
     // =========================================================================
 
-    private void NotifyActionComplete()
+    public void NotifyActionComplete()
     {
         var tm = TurnManager.Instance;
         if (tm == null) return;
@@ -1339,7 +1143,7 @@ public class HeroCombat : MonoBehaviour
         IsInCombat = false;
         _currentEnemy = null;
         _useAttack2Next = false;
-        _weaponOut = false;
+        _anim.WeaponOut = false;
         SetWeaponVisible(false);
         HeroController.Instance?.RestoreIdleSprite();
         Debug.Log("<color=#FFAA00>[HeroCombat]</color> ForceReset");
@@ -1361,7 +1165,7 @@ public class HeroCombat : MonoBehaviour
     // ForceReset. Un seul chemin, celui que le projet utilise deja au debut d une
     // partie. Voir SaveGuard.
 
-    private void SetLocked(bool locked)
+    public void SetLocked(bool locked)
     {
         IsAnimating = locked;
         if (HeroState.Instance != null)
@@ -1389,57 +1193,14 @@ public class HeroCombat : MonoBehaviour
         var hsDead = HeroState.Instance;
         if (hsDead != null && hsDead.IsDead) { ShowDeadIdle(); return; }
 
-        if (_sr != null && _combatIdleBody != null) _sr.sprite = _combatIdleBody;
-        if (_weaponSr != null)
-        {
-            SetWeaponVisible(true);
-            _weaponSr.sprite = _combatIdleWeapon;
-        }
+        _anim.SetBodySprite(_combatIdleBody);
+        _anim.SetWeaponVisible(true);
+        _anim.SetWeaponSprite(_combatIdleWeapon);
     }
 
-    /// Joue une paire corps/arme en synchronisation.
-    private IEnumerator PlayAnim(Sprite[] body, Sprite[] weapon, float frameTime)
-    {
-        int n = body != null ? body.Length : 0;
-        for (int i = 0; i < n; i++)
-        {
-            SetFrame(body, weapon, i);
-            yield return new WaitForSeconds(frameTime);
-        }
-    }
-
-    /// Pose la frame i du corps et de l arme (arme = null si pas de sprite à cet index).
-    // =========================================================================
-    // Chute mortelle (chantier ⑥ 6k1)
-    // =========================================================================
-
-    /// <summary>
-    /// La chute mortelle est-elle en train de jouer ? C est ce que la sequence de
-    /// mort attend — plutot qu une duree calculee de son cote, qui se desynchroniserait
-    /// au premier reglage d images.
-    /// </summary>
-    [Tooltip("Sprite tenu une fois la chute finie, regard a droite. Vide : la " +
-             "derniere image de la chute reste affichee.")]
-    [SerializeField] private Sprite _deadIdleRight;
-    [Tooltip("Idem, regard a gauche.")]
-    [SerializeField] private Sprite _deadIdleLeft;
-
-    // =========================================================================
-    // Sommeil (chantier 6m-2) — boucle de face, reglable dans l'inspecteur
-    // =========================================================================
-
-    [Header("Sommeil (6m-2)")]
-    [Tooltip("Images de la boucle de sommeil, de face. Le NOMBRE de frames = la " +
-             "taille de ce tableau (regle-la dans l'inspecteur). Vide : la pose " +
-             "courante est conservee comme placeholder.")]
-    [SerializeField] private Sprite[] _sleepFrames;
-    [Tooltip("Duree d'affichage de chaque image de sommeil (secondes).")]
-    [SerializeField, Range(0.03f, 1f)] private float _sleepFrameTime = 0.15f;
-
-    public bool IsPlayingDeath { get; private set; }
-
-    /// <summary>Le heros dort-il ? Garde interne : empeche ShowIdle de relever le dormeur.</summary>
-    public bool IsSleeping { get; private set; }
+    // HC-a : dead-idle (_deadIdleRight/_deadIdleLeft) et sommeil (_sleepFrames/
+    // _sleepFrameTime) sont partis sur HeroPoses, avec IsPlayingDeath / IsSleeping
+    // (exposes en facade plus bas). FaceDroite reste ici : le coeur possede le facing.
 
     /// <summary>
     /// 6k2 : le sens dans lequel le heros regarde — donc celui de la chute, puisque
@@ -1447,168 +1208,38 @@ public class HeroCombat : MonoBehaviour
     /// avant la chute pour savoir quel skull poser.
     /// </summary>
     public bool FaceDroite => _facingRight;
+    public void SetFacing(bool right) { _facingRight = right; }   // HC-b : écrit par HeroRangedCombat
+    public float AttackLunge => _attackLunge;                     // HC-b : lu par HeroRangedCombat
 
-    /// <summary>
-    /// Pose l image du mort au repos : le « dead idle ». Si aucun sprite n est
-    /// renseigne, on ne touche a RIEN — la derniere image de la chute reste donc
-    /// en place, ce qui est exactement le rendu voulu.
-    ///
-    /// C est le seul point par lequel le cadavre reprend un sprite, et les deux
-    /// retours a l idle (ShowIdle ici, SetIdleSprite dans HeroController) y
-    /// renvoient au lieu de ressusciter le heros.
-    /// </summary>
-    public void ShowDeadIdle()
+    // HC-a : les poses (ShowDeadIdle / ShowSleeping / StopSleeping / PlayDeath) sont
+    // parties sur HeroPoses. Le coeur garde la facade publique (API inchangee pour
+    // SaveGuard, RestController, HeroController, DeathSequence...) + les primitives
+    // de dessin que HeroPoses utilise.
+    public void ShowDeadIdle() => _poses?.ShowDeadIdle();
+    public void ShowSleeping() => _poses?.ShowSleeping();
+    public void StopSleeping() => _poses?.StopSleeping();
+    public void PlayDeath() => _poses?.PlayDeath();
+    public bool IsPlayingDeath => _poses != null && _poses.IsPlayingDeath;
+    public bool IsSleeping => _poses != null && _poses.IsSleeping;
+
+    // Primitives de dessin exposees pour les composants d'anim (HeroPoses, puis
+    // les suivants). Le coeur reste seul proprietaire des SpriteRenderer + facing.
+    public void SetBodySprite(Sprite s) => _anim?.SetBodySprite(s);
+    public void ClearWeaponAndObject() => _anim?.ClearWeaponAndObject();
+
+    /// <summary>Coupe TOUTES les anims de combat (coeur + composants d'anim) avant
+    /// une pose, sinon une anim en cours repeindrait l'idle par-dessus le cadavre.
+    /// Grandit a chaque extraction (comme StopHeroCoroutines pour HeroController).</summary>
+    public void StopCombatAnimations()
     {
-        SetWeaponVisible(false);
-        _weaponOut = false;
-        _objectOut = false;
-
-        Sprite s = _facingRight ? _deadIdleRight : _deadIdleLeft;
-        if (s == null) s = _facingRight ? _deadIdleLeft : _deadIdleRight;
-        if (s != null && _sr != null) _sr.sprite = s;
-    }
-
-    // =========================================================================
-    // Sommeil (chantier 6m-2)
-    //
-    // Meme principe que la chute mortelle : on arrete d abord toute coroutine
-    // d anim en cours (StopAllCoroutines), puis on boucle les images de sommeil
-    // jusqu au reveil. L arme est rangee — on ne dort pas l epee a la main.
-    //
-    // Si aucune image n est reglee, la pose courante reste affichee : c est la
-    // pose provisoire de la sous-etape 6m-2a, remplacee par tes frames quand tu
-    // les assignes (6m-3). RestController reste identique dans les deux cas.
-    // =========================================================================
-
-    public void ShowSleeping()
-    {
-        IsSleeping = true;
         StopAllCoroutines();
         _activeHitCoroutine = null;
-        SetWeaponVisible(false);
-        _weaponOut = false;
-        _objectOut = false;
-        StartCoroutine(SleepLoop());
+        _poses?.StopAllCoroutines();
     }
 
-    private IEnumerator SleepLoop()
-    {
-        // Pas d images : on garde le sprite courant (placeholder) et on ne boucle rien.
-        if (_sleepFrames == null || _sleepFrames.Length == 0) yield break;
+    public void SetFrame(Sprite[] body, Sprite[] weapon, int i) => _anim?.SetFrame(body, weapon, i);
 
-        int i = 0;
-        while (true)
-        {
-            if (_sr != null && _sleepFrames[i] != null) _sr.sprite = _sleepFrames[i];
-            if (_weaponSr != null) _weaponSr.sprite = null;
-            i = (i + 1) % _sleepFrames.Length;
-            yield return new WaitForSeconds(_sleepFrameTime);
-        }
-    }
+    public void SetWeaponVisible(bool visible) => _anim?.SetWeaponVisible(visible);
 
-    public void StopSleeping()
-    {
-        if (!IsSleeping) return;
-        IsSleeping = false;
-        StopAllCoroutines();
-        // Le retour a l idle est fait par l appelant (HeroController.TeleportToCave
-        // puis SetIdleSprite au reveil) : ce composant ne ressuscite pas un sprite
-        // de combat de lui-meme.
-    }
 
-    /// <summary>
-    /// Joue la chute mortelle, une fois, et TIENT la derniere image.
-    ///
-    /// ─── POURQUOI ELLE ARRETE TOUT D ABORD ───
-    ///
-    /// Le coup qui tue arrive forcement pendant quelque chose : un heurt, une
-    /// attaque, un rengainage. Ces coroutines reposeraient l idle a leur terme, par-
-    /// dessus le cadavre. On les arrete donc avant de commencer — et comme elles
-    /// vivent toutes sur ce composant, StopAllCoroutines suffit.
-    ///
-    /// ─── POURQUOI EN TEMPS REEL ───
-    ///
-    /// La fin de la sequence remettra timeScale a zero. Si cette animation dependait
-    /// du temps de jeu, il suffirait qu autre chose mette le jeu en pause pour
-    /// qu elle se figeat a mi-chute. WaitForSecondsRealtime l en rend immune.
-    ///
-    /// Si aucun sprite n est renseigne, la methode ne fait rien et se termine
-    /// aussitot : la sequence enchaine sur le game over sans attendre, c est-a-dire
-    /// exactement le comportement d avant. Rien ne reste bloque faute de reglage.
-    /// </summary>
-    public void PlayDeath()
-    {
-        if (IsPlayingDeath) return;
-
-        // Le drapeau est pose ICI, avant de lancer la coroutine, et pas dedans.
-        //
-        // Unity execute le debut d une coroutine des le StartCoroutine, donc le poser
-        // dans DeathAnimation marcherait. Mais la sequence de mort attend ce drapeau
-        // juste apres cet appel : le faire dependre d un detail du moteur, c est se
-        // reposer sur une subtilite au lieu d une garantie. Ici, l ordre est a nous.
-        IsPlayingDeath = true;
-
-        StopAllCoroutines();
-        _activeHitCoroutine = null;
-        StartCoroutine(DeathAnimation());
-    }
-
-    private System.Collections.IEnumerator DeathAnimation()
-    {
-        // La machine a etats autorise Dead depuis toutes les phases : c etait prevu
-        // des sa conception, et personne ne s en etait encore servi.
-        HeroState.Instance?.SM?.TryTransitionTo(HeroPhase.Dead, "chute mortelle");
-
-        // Une seule serie renseignee sert dans les deux sens.
-        Sprite[] body = _facingRight ? _deathRight : _deathLeft;
-        if (body == null || body.Length == 0) body = _facingRight ? _deathLeft : _deathRight;
-
-        // On meurt desarme : l arme ne doit pas rester en main sur le cadavre.
-        SetWeaponVisible(false);
-        _weaponOut = false;
-        _objectOut = false;
-
-        int n = body != null ? body.Length : 0;
-        for (int i = 0; i < n; i++)
-        {
-            SetFrame(body, null, i);
-            yield return new WaitForSecondsRealtime(_deathFrameTime);
-        }
-
-        // Et on s arrete la. Pas de ShowIdle, pas de SetIdleFacing : le heros est
-        // mort. ShowDeadIdle pose le sprite de mort au repos s il est renseigne,
-        // et sinon ne touche a rien — la derniere image de la chute tient.
-        ShowDeadIdle();
-        IsPlayingDeath = false;
-    }
-
-    private void SetFrame(Sprite[] body, Sprite[] weapon, int i)
-    {
-        if (_sr != null && body != null && i < body.Length && body[i] != null)
-            _sr.sprite = body[i];
-        if (_weaponSr != null)
-            _weaponSr.sprite = (weapon != null && i < weapon.Length) ? weapon[i] : null;
-    }
-
-    private void SetWeaponVisible(bool visible)
-    {
-        if (_weaponSr != null) _weaponSr.enabled = visible;
-    }
-
-    /// Récupère un tableau d arme (droite/gauche) depuis le WeaponVisualSet courant.
-    private Sprite[] WeaponArr(bool right,
-        System.Func<WeaponVisualSet, Sprite[]> pickRight,
-        System.Func<WeaponVisualSet, Sprite[]> pickLeft)
-    {
-        if (_weapon == null) return null;
-        return right ? pickRight(_weapon) : pickLeft(_weapon);
-    }
-
-    private Sprite GetLast(Sprite[] arr)
-    {
-        if (arr == null) return null;
-        for (int i = arr.Length - 1; i >= 0; i--)
-            if (arr[i] != null) return arr[i];
-        return null;
-    }
 }

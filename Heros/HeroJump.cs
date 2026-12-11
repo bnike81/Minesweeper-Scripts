@@ -109,7 +109,7 @@ public class HeroJump : MonoBehaviour
 
     /// <summary>
     /// Saut automatique vers une case DEJA REVELEE de l autre cote d arbres.
-    /// Utilise par NavigateWithJumps - pas de revelation, juste traversee.
+    /// Utilise par HeroMover.NavigateLoop - pas de revelation, juste traversee.
     /// </summary>
     public bool TryJumpToRevealed(Vector2Int from, Vector2Int target, IGridContext gm)
     {

@@ -1,0 +1,282 @@
+﻿using UnityEngine;
+using System.Collections;
+using System.Collections.Generic;
+
+/// <summary>
+/// HeroRevealer — R1c (refactor pre-alpha).
+///
+/// Responsabilite « decouvrir » du heros, extraite de HeroController. Il possede
+/// ApproachAndReveal : la coroutine composite de revelation en SURFACE —
+///   - voyage-revelation « n'importe ou » (CHEAT epee, surface seulement) ;
+///   - revelation de la case adjacente (RevealCell + detection ennemi + stamina) ;
+///   - le pas d'approche anime d'une case jusqu'a la case revelee ;
+///   - pieges / collecte a l'arrivee ;
+///   - dispatch du saut quand la cible est hors de portee melee.
+///
+/// HeroController reste le COORDINATEUR : il garde la position
+/// (GridPosition / SetGridPosition / GridToWorld), la vitesse (MoveSpeed) et deux
+/// etats partages exposes en proprietes — SuppressActionComplete (pose pendant le
+/// voyage-cheat, lu par NotifyArrivalAfterMove) et ActiveTrap (piege a l'arrivee,
+/// aussi lu/ecrit par Update et TeleportToCave). Le deplacement passe par HeroMover.
+///
+/// NOTE perimetre : la variante cave (ApproachAndRevealGrid) reste sur
+/// HeroController tant que son A* inline (RunAStarGrid/FindAdjacentFreeGrid) n'a pas
+/// rejoint HeroPathfinder en R2.
+///
+/// A placer sur le MEME GameObject que HeroController.
+/// </summary>
+[RequireComponent(typeof(HeroController))]
+public class HeroRevealer : MonoBehaviour
+{
+    private HeroController _hero;
+    private HeroMover _mover;
+    private HeroSpriteAnimator _anim;
+    private HeroState _state;
+    private HeroPathfinder _pf;
+
+    private void Start()
+    {
+        _hero = GetComponent<HeroController>();
+        _mover = GetComponent<HeroMover>();
+        _anim = GetComponent<HeroSpriteAnimator>();
+        _state = HeroState.Instance ?? FindObjectOfType<HeroState>();
+        _pf = HeroPathfinder.Instance ?? FindObjectOfType<HeroPathfinder>();
+
+        if (_hero == null) Debug.LogError("[HeroRevealer] HeroController manquant sur le GO!");
+        if (_mover == null) Debug.LogError("[HeroRevealer] HeroMover manquant sur le GO!");
+    }
+
+    // =========================================================================
+    // APPROCHE + DECOUVERTE (case non revelee) — surface
+    // IGridContext au lieu de GridManager
+    // =========================================================================
+
+    public IEnumerator ApproachAndReveal(Vector2Int start, Vector2Int target, IGridContext gm)
+    {
+        if (_pf == null)
+        {
+            _pf = HeroPathfinder.Instance ?? FindObjectOfType<HeroPathfinder>();
+            if (_pf == null) yield break;
+        }
+
+        // ─── v13 Jour 5 : phase composite Revealing englobe tout le flow ───
+        var hs = HeroState.Instance;
+        hs?.TryTransition(HeroPhase.Revealing, "ApproachAndReveal start");
+
+        _pf.BuildBlockedCache();
+
+        // ── Voyage-révélation « n'importe où » = CHEAT dev (ÉPÉE uniquement). ──
+        // Jeu réel (cheat OFF) : pas de marche automatique vers un launch pad lointain ;
+        // l'épée ne révèle que ce qui est à portée de saut + adjacent depuis la position
+        // ACTUELLE (distToTarget calculé ci-dessous sans déplacement). Arc/javelot ne
+        // passent jamais ici (bloqués au clic), mais on garde la garde explicite.
+        bool rangedEquipped = HeroCombat.Instance != null && HeroCombat.Instance.IsRangedEquipped;
+
+        // Le cheat de voyage-révélation est désormais limité à la SURFACE.
+        //
+        // Pourquoi : sur la grille d aventure, cliquer loin fait traverser un
+        // terrain largement ouvert — c est pratique en développement. Dans une
+        // grotte, le décor est un labyrinthe : le héros partait faire le tour de
+        // tout le réseau révélé pour atteindre une case de lancement adjacente à
+        // la case cliquée. Le chemin était légal — UndergroundGrid.IsBlocked
+        // interdit bien les murs, les cases non révélées et les ennemis — mais le
+        // résultat était un énorme détour que personne ne voulait.
+        //
+        // Hors surface on retombe donc sur le comportement du JEU RÉEL : l épée ne
+        // révèle que ce qui est à portée de saut + adjacent depuis la position
+        // ACTUELLE, et une case trop lointaine est simplement inaccessible.
+        //
+        // Pour désactiver ce cheat PARTOUT, décoche « Cheat Sword Reveal Anywhere »
+        // sur GameModeConfig dans la scène Core.
+        bool onSurface = ActiveGrid.Layer == GridLayer.Surface;
+
+        bool cheatTravel = !rangedEquipped
+                           && onSurface
+                           && GameModeConfig.Instance != null
+                           && GameModeConfig.Instance.CheatSwordRevealAnywhere;
+
+        if (cheatTravel)
+        {
+            var launchPad = _pf.FindBestLaunchPad(start, target, gm);
+
+            if (!launchPad.HasValue)
+            {
+                EventBus.Publish(new OnNotification
+                {
+                    Message = "Inaccessible depuis ici !",
+                    Type = NotificationType.Warning
+                });
+                hs?.TryTransition(HeroPhase.Idle, "ApproachAndReveal fin (inaccessible)");
+                yield break;
+            }
+
+            var lp = launchPad.Value;
+
+            _hero.SuppressActionComplete = true;
+
+            if (lp != start)
+            {
+                var path = _pf.RunAStar(start, lp, gm, _hero.GridPosition);
+                if (path != null && path.Count > 0)
+                    yield return StartCoroutine(_mover.MoveAlongSegments(_mover.BuildSegments(start, path)));
+            }
+
+            _hero.SuppressActionComplete = false;
+
+            yield return WaitCache.Get(0.06f);
+        }
+
+        int distToTarget = Mathf.Max(
+            Mathf.Abs(target.x - _hero.GridPosition.x),
+            Mathf.Abs(target.y - _hero.GridPosition.y));
+
+        if (distToTarget <= 1)
+        {
+            var result = gm.RevealCell(target.x, target.y);
+
+            if (gm is UndergroundGrid)
+                UndergroundCellView.RefreshAllViews();
+
+            var cell = gm.GetCell(target.x, target.y);
+            bool hasEnemy = cell != null && (cell.IsEnemy || cell.IsBoss);
+
+            if (hasEnemy)
+            {
+                _anim?.SetIdle();
+                hs?.TryTransition(HeroPhase.Idle, "ApproachAndReveal fin (ennemi revele)");
+                // Reveler un ennemi EST une action de tour : on publie OnHeroActionComplete
+                // pour que, si le combat est deja actif, le tour ennemi se declenche et que
+                // l ennemi revele rejoigne la reaction (sinon il restait sans reagir). Hors
+                // combat, OnHeroActionDone est bloque par le garde _pendingActivation (DAC).
+                if (TurnManager.Instance != null)
+                    EventBus.Publish(new OnHeroActionComplete());
+                yield break;
+            }
+
+            if (TurnManager.Instance != null && TurnManager.Instance.IsActive)
+            {
+                var stam = StaminaManager.Instance;
+                if (stam != null && stam.MaxAffordableSteps() <= 0)
+                {
+                    _anim?.SetIdle();
+                    hs?.TryTransition(HeroPhase.Idle, "ApproachAndReveal fin (stamina)");
+                    yield break;
+                }
+                stam?.ConsumeMove(1);
+            }
+
+            _hero.SuppressActionComplete = true;
+
+            // Note : pendant Revealing (phase composite), le setter IsMoving ne
+            // declenche pas de transition FSM — seul le flag legacy est maj
+            // pour l anim de sprite. On garde le setter direct ici.
+            _state.IsMoving = true;
+            var from = _hero.GridToWorld(_hero.GridPosition);
+            var to = _hero.GridToWorld(target);
+            float dur = Vector3.Distance(from, to) / _hero.MoveSpeed;
+            float elapsed = 0f;
+            var mvDir = target - _hero.GridPosition;
+            _anim?.SetFacing(mvDir);                      // oriente (sert au sprite idle a l'arret)
+
+            while (elapsed < dur)
+            {
+                elapsed += Time.deltaTime;
+                transform.position = Vector3.Lerp(from, to, Mathf.Clamp01(elapsed / dur));
+                _anim?.TickRun(mvDir, Time.deltaTime);    // cadence + boucle sur la Size du tableau
+                yield return null;
+            }
+
+            transform.position = to;
+            _hero.SetGridPosition(target);               // 3c : etait _gridPos = ...
+            _state.IsMoving = false;
+            _anim?.ResetRun();
+            _anim?.SetIdle();
+
+            if (HeroInteraction.Instance != null)
+            {
+                var trap = HeroInteraction.Instance.CheckTrap(_hero.GridPosition);
+                if (trap != null) _hero.ActiveTrap = trap;
+            }
+            if (_hero.ActiveTrap == null)
+                HeroInteraction.Instance?.TryCollect(_hero.GridPosition);
+
+            _hero.SuppressActionComplete = false;
+
+            // ─── v13 Jour 5 : sortir de Revealing AVANT de publier action complete ───
+            hs?.TryTransition(HeroPhase.Idle, "ApproachAndReveal fin (case vide)");
+
+            if (TurnManager.Instance != null)
+                EventBus.Publish(new OnHeroActionComplete());
+        }
+        else
+        {
+            var jump = HeroJump.Instance;
+            int maxJump = jump != null ? jump.MaxJumpDistance : 3;
+
+            if (distToTarget <= maxJump && jump != null)
+            {
+                jump.TryJump(_hero.GridPosition, target, gm);
+                // La fin de Revealing sera gere par HeroJump a l atterrissage
+                // (ou on peut le faire ici si HeroJump ne gere pas la SM)
+                hs?.TryTransition(HeroPhase.Idle, "ApproachAndReveal fin (jump lance)");
+            }
+            else
+            {
+                EventBus.Publish(new OnNotification
+                {
+                    Message = "Trop loin pour sauter !",
+                    Type = NotificationType.Warning
+                });
+                hs?.TryTransition(HeroPhase.Idle, "ApproachAndReveal fin (trop loin)");
+            }
+        }
+    }
+
+    // =========================================================================
+    // APPROCHE + REVELATION CAVE (R2a) — arrive de HeroController ; l'A* cave vit
+    // dans HeroPathfinder (RunAStarCave / FindAdjacentFreeCave). Entree publique :
+    // HeroController.ApproachAndRevealOnGrid (facade), appelee par ArenaAutoCombat.
+    // =========================================================================
+
+    /// <summary>S'approcher et reveler sur IGridContext (cave).</summary>
+    public IEnumerator ApproachAndRevealGrid(Vector2Int target, IGridContext gm)
+    {
+        if (_state.IsCalculating) yield break;
+        if (_pf == null)
+        {
+            _pf = HeroPathfinder.Instance ?? FindObjectOfType<HeroPathfinder>();
+            if (_pf == null) yield break;
+        }
+        _state.BeginCalc("ApproachAndRevealGrid start");
+        _pf.BuildBlockedCache();
+
+        // Trouver une case adjacente accessible
+        var adj = _pf.FindAdjacentFreeCave(target, gm);
+        if (!adj.HasValue || adj.Value == _hero.GridPosition)
+        { _state.EndCalc("ApproachAndRevealGrid no adj"); yield break; }
+
+        // Se deplacer vers la case adjacente
+        var path = _pf.RunAStarCave(_hero.GridPosition, adj.Value, gm);
+        _state.EndCalc("ApproachAndRevealGrid path computed");
+
+        if (path != null && path.Count > 0)
+            yield return StartCoroutine(_mover.MoveAlongSegments(_mover.BuildSegments(_hero.GridPosition, path)));
+
+        yield return WaitCache.Get(0.05f);
+
+        // Reveler si adjacent
+        int dist = Mathf.Max(Mathf.Abs(target.x - _hero.GridPosition.x),
+                             Mathf.Abs(target.y - _hero.GridPosition.y));
+        if (dist <= 1)
+        {
+            var result = gm.RevealCell(target.x, target.y);
+            UndergroundCellView.RefreshFloorNumbers();
+
+            if (result == RevealResult.EnemyHit)
+            {
+                // Ennemi revele -> EnemyInstance.TriggerCombat se declenche tout seul
+                // via sa detection de proximite heros
+            }
+        }
+    }
+}

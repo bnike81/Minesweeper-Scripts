@@ -251,9 +251,18 @@ public class HeroPathfinder : MonoBehaviour
         float dot = Vector2.Dot((Vector2)prev, (Vector2)next);
         float angle = Mathf.Acos(Mathf.Clamp(
             dot / (prev.magnitude * next.magnitude), -1f, 1f)) * Mathf.Rad2Deg;
-        if (angle >= 80f) return _turnPenalty * 3f;
-        if (angle >= 40f) return _turnPenalty * 0.5f;
-        return 0f;
+        // F1 (correctif « grand tour ») : la penalite de virage est un DEPARTAGEUR,
+        // jamais un detour. Avant, un virage a 90° coutait _turnPenalty * 3 = 1.5 au
+        // reglage par defaut — soit PLUS qu'un pas entier (cout cardinal = 1.0). L'A*
+        // preferait donc un long trajet tout droit a un chemin court avec un virage.
+        // On ramene le virage sous le cout d'un pas : il privilegie toujours les
+        // chemins droits a longueur EGALE, sans jamais justifier un detour.
+        // Le garde-fou Mathf.Min protege meme si _turnPenalty est monte dans l'inspector.
+        float raw;
+        if (angle >= 80f) raw = _turnPenalty;          // etait _turnPenalty * 3f
+        else if (angle >= 40f) raw = _turnPenalty * 0.5f;
+        else return 0f;
+        return Mathf.Min(raw, 0.9f);                    // toujours < 1 pas
     }
 
     private IEnumerable<(Vector2Int, float)> GetNeighbours(Vector2Int pos,
@@ -296,84 +305,9 @@ public class HeroPathfinder : MonoBehaviour
     // Navigation avec sauts
     // =========================================================================
 
-    public IEnumerator NavigateWithJumps(Vector2Int start, Vector2Int target,
-        IGridContext gm, System.Action<Vector2Int> onPositionUpdate)
-    {
-        var current = start;
-        int maxJumps = 5;
-        int jumps = 0;
-
-        // Si heros sur case non revelee - sauter vers case revelee adjacente
-        if (!IsRevealed(current, gm))
-        {
-            var nearRevealed = FindNearestRevealedFrom(current, gm, current);
-            if (nearRevealed.HasValue)
-            {
-                var jump = HeroJump.Instance;
-                if (jump != null)
-                {
-                    jump.TryJumpToRevealed(current, nearRevealed.Value, gm);
-                    yield return new WaitUntil(() => !jump.IsJumping);
-                    current = HeroController.Instance.GridPosition;
-                    onPositionUpdate?.Invoke(current);
-                }
-            }
-        }
-
-        while (current != target && jumps <= maxJumps)
-        {
-            BuildBlockedCache();
-            var path = RunAStar(current, target, gm, current);
-
-            if (path != null && path.Count > 0)
-            {
-                // Chemin direct trouve - signaler a HeroController
-                onPositionUpdate?.Invoke(current);
-                yield break; // HeroController gere MoveAlongSegments
-            }
-
-            // Pas de chemin - chercher saut
-            Debug.Log("[Hero] Pas de chemin depuis " + current + " vers " + target);
-
-            var jumpLanding = FindJumpLanding(current, target, gm, current);
-            if (!jumpLanding.HasValue)
-            {
-                LogNoJump(current, target, gm);
-                break;
-            }
-
-            Debug.Log("[Hero] Saut auto vers " + jumpLanding.Value);
-            var heroJump = HeroJump.Instance;
-            if (heroJump == null) break;
-
-            // Courir vers launchpad si necessaire
-            int distToLanding = Mathf.Max(
-                Mathf.Abs(jumpLanding.Value.x - current.x),
-                Mathf.Abs(jumpLanding.Value.y - current.y));
-
-            if (distToLanding > heroJump.MaxJumpDistance)
-            {
-                var lp = FindLaunchPadFor(current, jumpLanding.Value, gm,
-                    current, heroJump.MaxJumpDistance);
-                if (lp.HasValue && lp.Value != current)
-                {
-                    // Signaler launchpad a HeroController pour qu il coure dessus
-                    onPositionUpdate?.Invoke(lp.Value);
-                    yield break;
-                }
-            }
-
-            bool jumped = heroJump.TryJumpToRevealed(current, jumpLanding.Value, gm);
-            if (!jumped) { Debug.Log("[Hero] Saut refuse"); break; }
-
-            yield return new WaitUntil(() => !heroJump.IsJumping);
-            current = HeroController.Instance.GridPosition;
-            onPositionUpdate?.Invoke(current);
-            BuildBlockedCache();
-            jumps++;
-            yield return null;
-        }
-    }
+    // R2b : NavigateWithJumps a ete supprime (code mort). C'etait un doublon
+    // orphelin de HeroMover.NavigateLoop (navigation par sauts reellement
+    // utilisee, extraite en R1b). Aucun appelant, aucun effet runtime.
 
     // =========================================================================
     // Helpers de navigation
@@ -385,10 +319,10 @@ public class HeroPathfinder : MonoBehaviour
     /// sur le bord de la zone revelee depuis lequel sauter.
     /// </summary>
     public Vector2Int? FindJumpLanding(Vector2Int from, Vector2Int target,
-        IGridContext gm, Vector2Int heroPos)
+        IGridContext gm, Vector2Int heroPos, HashSet<Vector2Int> visited = null)
     {
         // 1. Cherche direct depuis from (cas heros au bord)
-        var direct = ScanJumpFromPos(from, target, gm, heroPos);
+        var direct = ScanJumpFromPos(from, target, gm, heroPos, visited);
         if (direct.HasValue) return direct;
 
         // 2. Heros loin du bord : chercher launchpad sur le bord dans
@@ -423,7 +357,7 @@ public class HeroPathfinder : MonoBehaviour
             if (!launchpad.HasValue) continue;
 
             // Scanner depuis ce launchpad
-            var landing = ScanJumpFromPos(launchpad.Value, target, gm, heroPos);
+            var landing = ScanJumpFromPos(launchpad.Value, target, gm, heroPos, visited);
             if (!landing.HasValue) continue;
 
             // Scorer par distance totale (launchpad + landing vers target)
@@ -453,7 +387,7 @@ public class HeroPathfinder : MonoBehaviour
     /// <summary>Scanne depuis pos dans toutes les directions pour trouver
     /// une case revelee apres une zone fog.</summary>
     private Vector2Int? ScanJumpFromPos(Vector2Int pos, Vector2Int target,
-        IGridContext gm, Vector2Int heroPos)
+        IGridContext gm, Vector2Int heroPos, HashSet<Vector2Int> visited = null)
     {
         var dirs = new[]
         {
@@ -481,8 +415,13 @@ public class HeroPathfinder : MonoBehaviour
 
                 if (passedFog && !IsBlocked(c, gm, heroPos))
                 {
-                    float score = Heuristic(c, target);
-                    if (score < bestScore) { bestScore = score; best = c; }
+                    // F3 (option B) : ignorer un atterrissage deja visite -> on renvoie
+                    // le meilleur NON visite, pour tenter une alternative plutot que d'abandonner.
+                    if (visited == null || !visited.Contains(c))
+                    {
+                        float score = Heuristic(c, target);
+                        if (score < bestScore) { bestScore = score; best = c; }
+                    }
                     break;
                 }
                 if (!passedFog) continue;
@@ -586,6 +525,71 @@ public class HeroPathfinder : MonoBehaviour
         return path;
     }
 
+    // =========================================================================
+    // A* CAVE (R2a) — loge ici depuis HeroController.
+    // A* simple 4 directions, bloque via gm.IsBlocked (murs + ennemis reveles),
+    // cases non revelees traversables, SANS penalite de virage (contrairement a
+    // RunAStar surface). Comportement distinct, donc methode distincte.
+    // =========================================================================
+
+    private static readonly Vector2Int[] _dirs4Cave =
+    {
+        Vector2Int.up, Vector2Int.down, Vector2Int.left, Vector2Int.right
+    };
+
+    /// <summary>A* cave — cases non revelees traversables, murs bloques via gm.IsBlocked.</summary>
+    public List<Vector2Int> RunAStarCave(Vector2Int start, Vector2Int goal, IGridContext gm)
+    {
+        var open = new List<HeroANode>(64);
+        var closed = new HashSet<Vector2Int>();
+        var came = new Dictionary<Vector2Int, Vector2Int>();
+        var gScore = new Dictionary<Vector2Int, float>();
+
+        gScore[start] = 0f;
+        open.Add(new HeroANode(start, Heuristic(start, goal)));
+        int iter = 0;
+
+        while (open.Count > 0 && iter++ < 1500)
+        {
+            int bi = 0;
+            for (int i = 1; i < open.Count; i++)
+                if (open[i].F < open[bi].F) bi = i;
+            var cur = open[bi]; open.RemoveAt(bi);
+
+            if (cur.Pos == goal) return Reconstruct(came, goal, start);
+            closed.Add(cur.Pos);
+
+            foreach (var d in _dirs4Cave)
+            {
+                var n = cur.Pos + d;
+                if (!gm.IsInBounds(n.x, n.y)) continue;
+                if (closed.Contains(n)) continue;
+                if (gm.IsBlocked(n.x, n.y) && n != goal) continue; // mur ou ennemi
+
+                float g = gScore[cur.Pos] + 1f;
+                if (!gScore.TryGetValue(n, out float old) || g < old)
+                {
+                    gScore[n] = g;
+                    came[n] = cur.Pos;
+                    float f = g + Heuristic(n, goal);
+                    open.Add(new HeroANode(n, f));
+                }
+            }
+        }
+        return null;
+    }
+
+    public Vector2Int? FindAdjacentFreeCave(Vector2Int target, IGridContext gm)
+    {
+        foreach (var d in _dirs4Cave)
+        {
+            var n = target + d;
+            if (!gm.IsInBounds(n.x, n.y)) continue;
+            if (!gm.IsBlocked(n.x, n.y)) return n;
+        }
+        return null;
+    }
+
     public void LogNoJump(Vector2Int current, Vector2Int target,
         IGridContext gm)
     {
@@ -609,4 +613,13 @@ public class HeroPathfinder : MonoBehaviour
             Debug.Log(line);
         }
     }
+}
+
+// R2a : HeroANode vit desormais ici (deplace depuis HeroController) — il n'est
+// utilise que par l'A* de HeroPathfinder (surface RunAStar + cave RunAStarCave).
+public struct HeroANode
+{
+    public Vector2Int Pos;
+    public float F;
+    public HeroANode(Vector2Int p, float f) { Pos = p; F = f; }
 }
