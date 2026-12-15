@@ -114,25 +114,32 @@ public class HeroJump : MonoBehaviour
     public bool TryJumpToRevealed(Vector2Int from, Vector2Int target, IGridContext gm)
     {
         if (IsJumping) return false;
+        if (!CanJump(from, target, gm)) return false;
+        StartCoroutine(JumpRoutine(from, target, gm));
+        return true;
+    }
 
+    /// <summary>
+    /// Validation PURE d un saut, SANS l executer : cible non-obstacle (mur/eau/montagne/
+    /// plateau verrouille), distance 1..MaxJumpDistance, et trajectoire degagee (survol de
+    /// fog autorise, jamais un obstacle). Accepte une cible revelee OU non revelee.
+    ///
+    /// Source de verite PARTAGEE : l A* unifie (HeroJumpNavigator.JumpNeighbours) teste la
+    /// faisabilite d un saut candidat avec exactement cette methode, pour ne jamais proposer
+    /// un saut que TryJumpToRevealed refuserait ensuite (plus de « Saut refuse »).
+    /// </summary>
+    public bool CanJump(Vector2Int from, Vector2Int target, IGridContext gm)
+    {
         var cell = gm.GetCell(target.x, target.y);
         if (cell == null) return false;
-        // Accepte cases revelees ET non revelees, mais JAMAIS un obstacle
-        // (mur, eau, montagne, plateau verrouillé).
         if (cell.IsObstacle) return false;
 
         int dist = Mathf.Max(
             Mathf.Abs(target.x - from.x),
             Mathf.Abs(target.y - from.y));
-
         if (dist < 1 || dist > _maxJumpDistance) return false;
 
-        // Même garde qu above : pas de survol de mur. Silencieux ici — c est le
-        // chemin de navigation auto, qui contournera de lui-même.
-        if (!IsJumpPathClear(from, target, gm)) return false;
-
-        StartCoroutine(JumpRoutine(from, target, gm));
-        return true;
+        return IsJumpPathClear(from, target, gm);
     }
 
     /// <summary>

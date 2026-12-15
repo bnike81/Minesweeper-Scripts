@@ -12,11 +12,24 @@ public class HeroPathfinder : MonoBehaviour
 {
     public static HeroPathfinder Instance { get; private set; }
 
+    private HeroJumpNavigator _jumpNav;   // PF-a : navigation par sauts (fog)
+
     [Header("=== Pathfinding ===")]
     [Tooltip("Penalite virage 90deg")]
     [SerializeField, Range(0f, 3f)] private float _turnPenalty = 0.5f;
     [Tooltip("Bonus continuite direction")]
     [SerializeField, Range(0f, 1f)] private float _diagBonus = 0.1f;
+
+    [Tooltip("J1 — cout d'un SAUT par case franchie dans l'A* unifie marche+saut. >1 pour " +
+             "que la marche gagne a longueur egale : le saut n'est choisi que s'il raccourcit " +
+             "vraiment le trajet. Defaut 1.5.")]
+    [SerializeField] private float _jumpStepCost = 1.5f;
+
+    [Tooltip("J1 — cout FIXE ajoute a CHAQUE saut (en plus du cout par case). C'est le bouton " +
+             "principal de reticence : le saut n'est choisi que si le detour a pied evite " +
+             "depasse ~ce cout. Monte-le pour que la marche reste prioritaire sur les petits " +
+             "ecarts, baisse-le pour sauter plus volontiers. Defaut 3.")]
+    [SerializeField] private float _jumpFlatCost = 3f;
 
     // Cache obstacles - reconstruit avant chaque A*
     private static readonly HashSet<Vector2Int> _blockedCache = new HashSet<Vector2Int>();
@@ -27,6 +40,8 @@ public class HeroPathfinder : MonoBehaviour
     {
         if (Instance != null && Instance != this) { Destroy(this); return; }
         Instance = this;
+        _jumpNav = GetComponent<HeroJumpNavigator>();   // PF-a
+        if (_jumpNav == null) Debug.LogError("[HeroPathfinder] HeroJumpNavigator manquant sur le GO!");
     }
 
     private void Start()
@@ -245,6 +260,77 @@ public class HeroPathfinder : MonoBehaviour
         return null;
     }
 
+    // =========================================================================
+    // A* UNIFIE marche + saut (J1) — un seul chemin qui mele pas de marche et aretes
+    // de saut (par-dessus une bande fog/arbres). Les aretes de saut viennent de
+    // HeroJumpNavigator.JumpNeighbours, bornees a MaxJumpDistance, cout _jumpStepCost
+    // par case. Le chemin renvoye contient des pas NON adjacents la ou il y a saut ;
+    // HeroMover.ExecuteMixedPath les execute via HeroJump.
+    // =========================================================================
+    public List<Vector2Int> RunAStarJumps(Vector2Int start, Vector2Int goal,
+        IGridContext gm, Vector2Int heroPos)
+    {
+        _astarOpen.Clear();
+        _astarClosed.Clear();
+        _astarCameFrom.Clear();
+        _astarGScore.Clear();
+        _astarGScore[start] = 0f;
+        _astarDirMap.Clear();
+        _astarDirMap[start] = Vector2Int.zero;
+
+        var open = _astarOpen;
+        var closed = _astarClosed;
+        var cameFrom = _astarCameFrom;
+        var gScore = _astarGScore;
+        var dirMap = _astarDirMap;
+
+        open.Add(new HeroANode(start, Heuristic(start, goal)));
+        int iter = 0;
+
+        while (open.Count > 0 && iter++ < 2000)
+        {
+            int bi = 0;
+            for (int i = 1; i < open.Count; i++)
+                if (open[i].F < open[bi].F) bi = i;
+            var cur = open[bi]; open.RemoveAt(bi);
+
+            if (cur.Pos == goal) return Reconstruct(cameFrom, goal, start);
+            closed.Add(cur.Pos);
+
+            var prevDir = dirMap.GetValueOrDefault(cur.Pos, Vector2Int.zero);
+
+            // Aretes de MARCHE (revele, adjacent).
+            foreach (var (next, cost) in GetNeighbours(cur.Pos, gm, heroPos))
+                Relax(cur.Pos, prevDir, next, cost, goal, open, closed, cameFrom, gScore, dirMap);
+
+            // Aretes de SAUT (par-dessus une bande, <= MaxJumpDistance).
+            if (_jumpNav != null)
+                foreach (var (next, cost) in _jumpNav.JumpNeighbours(cur.Pos, gm, heroPos, _jumpStepCost, _jumpFlatCost))
+                    Relax(cur.Pos, prevDir, next, cost, goal, open, closed, cameFrom, gScore, dirMap);
+        }
+        return null;
+    }
+
+    // Relachement d'une arete (marche OU saut) pour l'A* unifie.
+    private void Relax(Vector2Int curPos, Vector2Int prevDir, Vector2Int next, float cost,
+        Vector2Int goal, List<HeroANode> open, HashSet<Vector2Int> closed,
+        Dictionary<Vector2Int, Vector2Int> cameFrom, Dictionary<Vector2Int, float> gScore,
+        Dictionary<Vector2Int, Vector2Int> dirMap)
+    {
+        if (closed.Contains(next)) return;
+        var newDir = next - curPos;
+        float penalty = CalcTurnPenalty(prevDir, newDir);
+        float bonus = (prevDir != Vector2Int.zero && newDir == prevDir) ? _diagBonus : 0f;
+        float g = gScore.GetValueOrDefault(curPos, float.MaxValue) + cost + penalty - bonus;
+        if (g < gScore.GetValueOrDefault(next, float.MaxValue))
+        {
+            gScore[next] = g;
+            cameFrom[next] = curPos;
+            dirMap[next] = newDir;
+            open.Add(new HeroANode(next, g + Heuristic(next, goal)));
+        }
+    }
+
     private float CalcTurnPenalty(Vector2Int prev, Vector2Int next)
     {
         if (prev == Vector2Int.zero || next == prev) return 0f;
@@ -313,122 +399,15 @@ public class HeroPathfinder : MonoBehaviour
     // Helpers de navigation
     // =========================================================================
 
-    /// <summary>
-    /// Cherche une destination de saut valide depuis from vers target.
-    /// Cherche d abord directement depuis from, puis cherche un launchpad
-    /// sur le bord de la zone revelee depuis lequel sauter.
-    /// </summary>
+    // PF-a : la navigation par sauts (FindJumpLanding + ScanJumpFromPos + launchpad
+    // intermediaire) vit desormais sur HeroJumpNavigator. Facades ci-dessous — les
+    // appelants (HeroMover / HeroController via HeroPathfinder.Instance) ne changent pas.
     public Vector2Int? FindJumpLanding(Vector2Int from, Vector2Int target,
         IGridContext gm, Vector2Int heroPos, HashSet<Vector2Int> visited = null)
-    {
-        // 1. Cherche direct depuis from (cas heros au bord)
-        var direct = ScanJumpFromPos(from, target, gm, heroPos, visited);
-        if (direct.HasValue) return direct;
+        => _jumpNav != null ? _jumpNav.FindJumpLanding(from, target, gm, heroPos, visited) : null;
 
-        // 2. Heros loin du bord : chercher launchpad sur le bord dans
-        //    toutes les directions, puis scanner depuis ces launchpads
-        var dirs = new[]
-        {
-            Vector2Int.up, Vector2Int.down, Vector2Int.left, Vector2Int.right,
-            new Vector2Int(1,1), new Vector2Int(-1,1),
-            new Vector2Int(1,-1), new Vector2Int(-1,-1)
-        };
-
-        Vector2Int? bestLanding = null;
-        Vector2Int? bestLaunchpad = null;
-        float bestScore = float.MaxValue;
-
-        foreach (var dir in dirs)
-        {
-            // Trouver la derniere case revelee libre dans cette direction
-            // avant de tomber dans le fog ou hors grille = launchpad potentiel
-            Vector2Int? launchpad = null;
-            for (int d = 1; d <= 10; d++)
-            {
-                var c = from + dir * d;
-                if (!InBounds(c, gm)) break;
-                var cell = gm.GetCell(c.x, c.y);
-                if (cell == null) break;
-
-                if (!cell.IsRevealed) break; // Bord du fog - launchpad = case precedente
-                if (!IsBlocked(c, gm, heroPos)) launchpad = c;
-            }
-
-            if (!launchpad.HasValue) continue;
-
-            // Scanner depuis ce launchpad
-            var landing = ScanJumpFromPos(launchpad.Value, target, gm, heroPos, visited);
-            if (!landing.HasValue) continue;
-
-            // Scorer par distance totale (launchpad + landing vers target)
-            float score = Heuristic(launchpad.Value, from) * 0.3f
-                        + Heuristic(landing.Value, target);
-            if (score < bestScore)
-            {
-                bestScore = score;
-                bestLanding = landing;
-                bestLaunchpad = launchpad;
-            }
-        }
-
-        // Stocker le launchpad pour que NavigateLoop puisse y courir
-        _pendingLaunchpad = bestLaunchpad;
-        return bestLanding;
-    }
-
-    // Launchpad intermediaire trouve lors du dernier FindJumpLanding
-    public Vector2Int? PendingLaunchpad { get; private set; }
-    private Vector2Int? _pendingLaunchpad
-    {
-        set => PendingLaunchpad = value;
-        get => PendingLaunchpad;
-    }
-
-    /// <summary>Scanne depuis pos dans toutes les directions pour trouver
-    /// une case revelee apres une zone fog.</summary>
-    private Vector2Int? ScanJumpFromPos(Vector2Int pos, Vector2Int target,
-        IGridContext gm, Vector2Int heroPos, HashSet<Vector2Int> visited = null)
-    {
-        var dirs = new[]
-        {
-            new Vector2Int(System.Math.Sign(target.x - pos.x),
-                           System.Math.Sign(target.y - pos.y)),
-            Vector2Int.up, Vector2Int.down, Vector2Int.left, Vector2Int.right,
-            new Vector2Int(1,1), new Vector2Int(-1,1),
-            new Vector2Int(1,-1), new Vector2Int(-1,-1)
-        };
-
-        Vector2Int? best = null;
-        float bestScore = float.MaxValue;
-
-        foreach (var dir in dirs)
-        {
-            bool passedFog = false;
-            for (int d = 1; d <= 3; d++)
-            {
-                var c = pos + dir * d;
-                if (!InBounds(c, gm)) break;
-                var cell = gm.GetCell(c.x, c.y);
-                if (cell == null) break;
-
-                if (!cell.IsRevealed) { passedFog = true; continue; }
-
-                if (passedFog && !IsBlocked(c, gm, heroPos))
-                {
-                    // F3 (option B) : ignorer un atterrissage deja visite -> on renvoie
-                    // le meilleur NON visite, pour tenter une alternative plutot que d'abandonner.
-                    if (visited == null || !visited.Contains(c))
-                    {
-                        float score = Heuristic(c, target);
-                        if (score < bestScore) { bestScore = score; best = c; }
-                    }
-                    break;
-                }
-                if (!passedFog) continue;
-            }
-        }
-        return best;
-    }
+    /// <summary>Launchpad intermediaire trouve lors du dernier FindJumpLanding.</summary>
+    public Vector2Int? PendingLaunchpad => _jumpNav != null ? _jumpNav.PendingLaunchpad : null;
 
     public Vector2Int? FindLaunchPadFor(Vector2Int from, Vector2Int jumpTarget,
         IGridContext gm, Vector2Int heroPos, int maxDist)

@@ -30,6 +30,13 @@ public class HeroMover : MonoBehaviour
     [Header("=== Debug ===")]
     [SerializeField] private bool _debugPath = false;
 
+    [Header("=== Navigation par sauts ===")]
+    [Tooltip("Marge (en cases) pour PREFERER un saut a la marche. On saute si " +
+             "coutSaut + marge < coutMarche. 0 = saute des que c'est strictement plus court " +
+             "(agressif : saute la colonne d'arbres). 2-3 = prudent (le saut revele du fog, " +
+             "donc on ne saute que si le detour a pied est nettement plus long).")]
+    [SerializeField, Range(0f, 4f)] private float _jumpPreferMargin = 1f;
+
     private static readonly List<HeroMoveSegment> _moveSegments = new List<HeroMoveSegment>(8);
 
     private HeroController _hero;
@@ -74,18 +81,21 @@ public class HeroMover : MonoBehaviour
 
         yield return null;
 
-        var path = _pf.RunAStar(start, adj, gm, _hero.GridPosition);
-
+        // J1/J2 — systeme UNIFIE : un seul A* mele marche et saut (RunAStarJumps). Le chemin
+        // renvoye contient des aretes de saut (pas non adjacents) ; ExecuteMixedPath execute
+        // les runs de marche (course) et les sauts (HeroJump). Remplace la boucle gloutonne
+        // NavigateLoop (conservee dormante ci-dessous, retiree en J3).
+        var path = _pf.RunAStarJumps(start, adj, gm, start);
+        _state.EndCalc("PathfindAndMove RunAStarJumps");
         if (path != null && path.Count > 0)
         {
-            _state.EndCalc("PathfindAndMove path found");
-            var segs = BuildSegments(start, path);
-            yield return StartCoroutine(MoveAlongSegments(segs));
-            yield break;
+            yield return StartCoroutine(ExecuteMixedPath(start, path, gm));
         }
-
-        _state.EndCalc("PathfindAndMove no direct path");
-        yield return StartCoroutine(NavigateLoop(start, adj, gm));
+        else
+        {
+            EventBus.Publish(new OnNotification
+            { Message = "Inaccessible depuis ici !", Type = NotificationType.Warning });
+        }
     }
 
     public IEnumerator NavigateLoop(Vector2Int start, Vector2Int target, IGridContext gm)
@@ -99,6 +109,7 @@ public class HeroMover : MonoBehaviour
         int maxJumps = 5;
         int jumps = 0;
 
+        // Heros sur une case fog : d'abord rejoindre la case revelee la plus proche.
         if (!_pf.IsRevealed(current, gm))
         {
             var near = _pf.FindNearestRevealedFrom(current, gm, current);
@@ -114,58 +125,66 @@ public class HeroMover : MonoBehaviour
             }
         }
 
-        // F2 anti-oscillation : memoire des cases deja atteintes par saut. Sans elle,
-        // le choix d'atterrissage (meilleur Heuristic vers la cible) pouvait renvoyer
-        // vers la case de depart -> ping-pong A<->B jusqu'a maxJumps sans arriver.
+        // F2/F3 anti-oscillation : memoire des cases deja atteintes par saut.
         var visited = new HashSet<Vector2Int> { current };
 
         while (current != target && jumps <= maxJumps)
         {
             _pf.BuildBlockedCache();
-            var path = _pf.RunAStar(current, target, gm, current);
 
-            if (path != null && path.Count > 0)
+            // Option MARCHE : A* sur le terrain revele (cout = longueur du chemin).
+            var path = _pf.RunAStar(current, target, gm, current);
+            float walkCost = (path != null && path.Count > 0) ? path.Count : float.MaxValue;
+
+            // Option SAUT : meilleur atterrissage vers la cible (hors cases deja visitees).
+            // Cout = distance(current->launchpad) + 1 (le saut) + distance(atterrissage->cible).
+            var landing = _pf.FindJumpLanding(current, target, gm, current, visited);
+            var launchpad = _pf.PendingLaunchpad;
+            float jumpCost = float.MaxValue;
+            if (landing.HasValue && !visited.Contains(landing.Value))
             {
-                var segs = BuildSegments(current, path);
-                yield return StartCoroutine(MoveAlongSegments(segs));
-                break;
+                float toLaunch = (launchpad.HasValue && launchpad.Value != current)
+                    ? _pf.Heuristic(current, launchpad.Value) : 0f;
+                jumpCost = toLaunch + 1f + _pf.Heuristic(landing.Value, target);
             }
 
-            if (_debugPath) Debug.Log("[Hero] Pas de chemin depuis " + current);
+            if (_debugPath)
+                Debug.Log("[HeroNav] " + current + "->" + target
+                    + " marche=" + (walkCost == float.MaxValue ? "X" : walkCost.ToString("0.0"))
+                    + " saut=" + (jumpCost == float.MaxValue ? "X" : jumpCost.ToString("0.0"))
+                    + " landing=" + (landing.HasValue ? landing.Value.ToString() : "-")
+                    + " margin=" + _jumpPreferMargin);
 
-            var landing = _pf.FindJumpLanding(current, target, gm, current, visited);  // F3 : exclut les visitees
-            if (!landing.HasValue)
+            // Aucune des deux options : on dump le contexte et on s'arrete proprement.
+            if (walkCost == float.MaxValue && jumpCost == float.MaxValue)
             {
+                DumpJumpContext(current, target, gm);
                 _pf.LogNoJump(current, target, gm);
                 EventBus.Publish(new OnNotification
-                {
-                    Message = "Inaccessible depuis ici !",
-                    Type = NotificationType.Warning
-                });
+                { Message = "Inaccessible depuis ici !", Type = NotificationType.Warning });
                 break;
             }
 
-            // F2 : si le meilleur atterrissage est une case deja atteinte, on tourne
-            // en rond -> on s'arrete proprement au lieu de reboucler (anti ping-pong).
-            if (visited.Contains(landing.Value))
+            // ③ Choix du PLUS COURT : on saute si le saut est plus court que la marche (a la
+            // marge pres), OU si la marche est impossible. Sinon on marche.
+            bool preferJump = jumpCost != float.MaxValue
+                && (walkCost == float.MaxValue || jumpCost + _jumpPreferMargin < walkCost);
+
+            if (!preferJump)
             {
-                if (_debugPath) Debug.Log("[Hero] Saut annule : atterrissage deja visite "
-                    + landing.Value + " (oscillation evitee)");
-                EventBus.Publish(new OnNotification
-                {
-                    Message = "Inaccessible depuis ici !",
-                    Type = NotificationType.Warning
-                });
+                // MARCHER le chemin A* jusqu'a la cible.
+                yield return StartCoroutine(MoveAlongSegments(BuildSegments(current, path)));
                 break;
             }
 
+            // --- Branche SAUT ---
             var jump = HeroJump.Instance;
             if (jump == null) break;
 
-            var launchpad = _pf.PendingLaunchpad;
+            // Courir jusqu'au launchpad intermediaire si besoin...
             if (launchpad.HasValue && launchpad.Value != current)
             {
-                Debug.Log("[Hero] Courir vers launchpad " + launchpad.Value);
+                if (_debugPath) Debug.Log("[HeroNav] Courir vers launchpad " + launchpad.Value);
                 var lpPath = _pf.RunAStar(current, launchpad.Value, gm, current);
                 if (lpPath != null && lpPath.Count > 0)
                 {
@@ -174,6 +193,7 @@ public class HeroMover : MonoBehaviour
                     _pf.BuildBlockedCache();
                 }
             }
+            // ...ou se rapprocher si l'atterrissage est au-dela de la portee de saut.
             else if (Mathf.Max(Mathf.Abs(landing.Value.x - current.x),
                                Mathf.Abs(landing.Value.y - current.y)) > jump.MaxJumpDistance)
             {
@@ -191,18 +211,90 @@ public class HeroMover : MonoBehaviour
                 }
             }
 
-            Debug.Log("[Hero] Saut auto vers " + landing.Value);
+            if (_debugPath) Debug.Log("[HeroNav] Saut auto vers " + landing.Value);
             bool jumped = jump.TryJumpToRevealed(current, landing.Value, gm);
-            if (!jumped) { Debug.Log("[Hero] Saut refuse"); break; }
+            if (!jumped) { if (_debugPath) Debug.Log("[HeroNav] Saut refuse"); break; }
 
             yield return new WaitUntil(() => !jump.IsJumping);
             current = _hero.GridPosition;
-            visited.Add(current);                   // F2 : enregistrer la case atteinte
+            visited.Add(current);
             _pf.BuildBlockedCache();
             jumps++;
             yield return null;
         }
     }
+
+    /// <summary>Diagnostic ①/② : dump de l'etat de la grille autour de `from`, dans les 8
+    /// directions jusqu'a la portee 5, pour voir s'il existe une case REVELEE au-dela des
+    /// 3 cases du scan actuel (prouve si c'est la portee de scan qui bride le saut).</summary>
+    private void DumpJumpContext(Vector2Int from, Vector2Int target, IGridContext gm)
+    {
+        var dirs = new[]
+        {
+            Vector2Int.up, Vector2Int.down, Vector2Int.left, Vector2Int.right,
+            new Vector2Int(1,1), new Vector2Int(-1,1),
+            new Vector2Int(1,-1), new Vector2Int(-1,-1)
+        };
+        Debug.Log("[HeroNav] CONTEXTE " + from + "->" + target
+            + " (dx=" + (target.x - from.x) + " dy=" + (target.y - from.y)
+            + ") portee scan actuelle=3 :");
+        foreach (var d in dirs)
+        {
+            string line = "  " + d + ": ";
+            for (int dd = 1; dd <= 5; dd++)
+            {
+                var c = from + d * dd;
+                if (!_pf.InBounds(c, gm)) { line += "[BORD]"; break; }
+                var cell = gm.GetCell(c.x, c.y);
+                if (cell == null) { line += "[NULL]"; break; }
+                line += !cell.IsRevealed ? "[FOG]"
+                      : (_pf.IsBlocked(c, gm, from) ? "[REV-BLK]" : "[REV-OK]");
+                line += " ";
+            }
+            Debug.Log(line);
+        }
+    }
+
+    // =========================================================================
+    // EXECUTION D'UN CHEMIN MIXTE (J2) — marche + sauts issus de RunAStarJumps
+    // =========================================================================
+
+    private IEnumerator ExecuteMixedPath(Vector2Int start, List<Vector2Int> path, IGridContext gm)
+    {
+        var cur = start;
+        int i = 0;
+        int safety = 0;
+        while (i < path.Count && safety++ < 64)
+        {
+            // 1) Accumuler un run de pas ADJACENTS (marche).
+            int j = i;
+            var prev = cur;
+            while (j < path.Count && Cheby(path[j] - prev) <= 1) { prev = path[j]; j++; }
+
+            if (j > i)
+            {
+                var walkPath = path.GetRange(i, j - i);
+                yield return StartCoroutine(MoveAlongSegments(BuildSegments(cur, walkPath)));
+                cur = _hero.GridPosition;
+                i = j;
+                if (i >= path.Count) break;
+            }
+
+            // 2) Arete de SAUT : cur -> path[i] (pas non adjacent, borne a MaxJumpDistance).
+            var jump = HeroJump.Instance;
+            if (jump == null) { if (_debugPath) Debug.Log("[HeroNav] HeroJump absent"); break; }
+            if (_debugPath) Debug.Log("[HeroNav] Saut (chemin unifie) " + cur + " -> " + path[i]);
+            bool jumped = jump.TryJumpToRevealed(cur, path[i], gm);
+            if (!jumped) { if (_debugPath) Debug.Log("[HeroNav] Saut refuse " + path[i]); break; }
+            yield return new WaitUntil(() => !jump.IsJumping);
+            cur = _hero.GridPosition;
+            i++;
+            _pf.BuildBlockedCache();
+            yield return null;
+        }
+    }
+
+    private int Cheby(Vector2Int d) => Mathf.Max(Mathf.Abs(d.x), Mathf.Abs(d.y));
 
     // =========================================================================
     // MOUVEMENT FLUIDE

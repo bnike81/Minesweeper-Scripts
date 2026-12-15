@@ -28,6 +28,13 @@ using System.Collections.Generic;
 [RequireComponent(typeof(HeroController))]
 public class HeroRevealer : MonoBehaviour
 {
+    [Header("=== Approche avant revelation / saut ===")]
+    [Tooltip("#4 — nombre MAX de cases que le heros marche pour atteindre le bord revele le " +
+             "plus proche de la cible AVANT de reveler ou sauter (au lieu de sauter depuis sa " +
+             "position). 0 = desactive (saut direct, comportement d'avant). Petit = reste pres " +
+             "de la regle de portee d'epee ; grand = s'approche librement. Defaut 8.")]
+    [SerializeField] private int _approachMaxSteps = 8;
+
     private HeroController _hero;
     private HeroMover _mover;
     private HeroSpriteAnimator _anim;
@@ -124,6 +131,33 @@ public class HeroRevealer : MonoBehaviour
             _hero.SuppressActionComplete = false;
 
             yield return WaitCache.Get(0.06f);
+        }
+
+        // #4 — SE RAPPROCHER DU BORD avant de reveler/sauter. Au lieu de sauter depuis la
+        // position actuelle, le heros marche jusqu'a la case revelee-marchable la plus proche
+        // de la cible (A* a pied), dans la limite _approachMaxSteps. La distance est ensuite
+        // reevaluee depuis la NOUVELLE position : adjacent -> revele + pas ; sinon -> saut.
+        // Le voyage lointain reste reserve au cheat ci-dessus (cheatTravel).
+        if (!cheatTravel && _approachMaxSteps > 0)
+        {
+            int dNow = Mathf.Max(Mathf.Abs(target.x - _hero.GridPosition.x),
+                                 Mathf.Abs(target.y - _hero.GridPosition.y));
+            if (dNow > 1)
+            {
+                var border = _pf.FindNearestFree(target, _hero.GridPosition, gm);
+                if (border != _hero.GridPosition && _pf.IsRevealed(border, gm))
+                {
+                    var bpath = _pf.RunAStar(_hero.GridPosition, border, gm, _hero.GridPosition);
+                    if (bpath != null && bpath.Count > 0 && bpath.Count <= _approachMaxSteps)
+                    {
+                        _hero.SuppressActionComplete = true;
+                        yield return StartCoroutine(_mover.MoveAlongSegments(
+                            _mover.BuildSegments(_hero.GridPosition, bpath)));
+                        _hero.SuppressActionComplete = false;
+                        _pf.BuildBlockedCache();
+                    }
+                }
+            }
         }
 
         int distToTarget = Mathf.Max(

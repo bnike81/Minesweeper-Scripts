@@ -43,6 +43,16 @@ public class HeroRangedCombat : MonoBehaviour
     public void ToggleAimOverlay() { AimOverlayEnabled = !AimOverlayEnabled; }
     public void DisableAimOverlay() { AimOverlayEnabled = false; }
 
+    /// <summary>Arret d urgence du tir (appele par HeroCombat.ForceReset /
+    /// StopCombatAnimations) : coupe la sequence de tir en vol pour qu elle ne rende pas la
+    /// main (SetLocked / NotifyActionComplete) ni ne fasse glisser le heros apres une mort /
+    /// un chargement. Le projectile deja lance, lui, retombe seul via son callback.</summary>
+    public void StopRanged()
+    {
+        StopAllCoroutines();
+        _projectileInFlight = false;
+    }
+
     private void Awake()
     {
         _core = GetComponent<HeroCombat>();

@@ -1,0 +1,390 @@
+﻿using UnityEngine;
+using System.Collections;
+
+/// <summary>
+/// HeroMelee — HC-c3 (refactor pre-alpha). Composant extrait de HeroCombat.
+///
+/// Autorite unique du COMBAT CORPS-A-CORPS du heros : la demande d attaque (degaine +
+/// enchainement attaque1/attaque2 avec heurt a la frame, avancee verticale), le heurt RECU
+/// (flinch visuel sans verrouillage), et la fuite (rengaine puis depart). Il sequence les
+/// animations via HeroSpriteAnimator et signale la fin d action au TurnManager via le coeur.
+///
+/// Il ne parle qu a deux voisins :
+///   - VERS LE BAS : HeroSpriteAnimator (_anim) pour toute l animation (degaine/attaque/
+///     rengaine/heurt) et les primitives de dessin.
+///   - VERS LE HAUT : HeroCombat (_combat) pour le FACING (FaceDroite / SetFacing), l etat de
+///     combat (IsInCombat / SetInCombat), le verrou (IsAnimating / SetLocked), le signal
+///     TurnManager (NotifyActionComplete) et les poses (IsSleeping / ShowDeadIdle).
+///   Aucun lien direct avec HeroLoadout : la selection d arme et le melee sont independants
+///   (le melee joue toujours les sprites epee de l animateur, sans lire la selection).
+///
+/// HeroCombat garde une facade publique (RequestAttack / RequestFlee / IsFlinching /
+/// AttackLunge) qui delegue ici, pour que les appelants externes (HeroInputRouter, combat,
+/// HeroRangedCombat...) ne changent pas.
+///
+/// A placer sur le MEME GameObject que HeroCombat / HeroSpriteAnimator.
+/// </summary>
+public class HeroMelee : MonoBehaviour
+{
+    [Header("=== Frame de heurt (1-based) ===")]
+    [Tooltip("Frame de l attaque 1 où les dégâts sont infligés.")]
+    [SerializeField, Min(1)] private int _attack1HitFrame = 5;
+    [Tooltip("Frame de l attaque 2 où les dégâts sont infligés.")]
+    [SerializeField, Min(1)] private int _attack2HitFrame = 7;
+
+    [Header("=== Avancée d attaque (haut/bas uniquement) ===")]
+    [Tooltip("Le héros avance vers l ennemi pendant l attaque, comme les ennemis qui " +
+             "s approchent. UNIQUEMENT sur l axe vertical (haut/bas) : le gauche/droite " +
+             "est déjà porté par l animation. 0 = désactivé.")]
+    [SerializeField, Range(0f, 1f)] private float _attackLunge = 0.35f;
+
+    // =========================================================================
+    // Refs voisins + etat interne
+    // =========================================================================
+
+    private HeroCombat _combat;             // facing / etat combat / verrou / signal (vers le haut)
+    private HeroSpriteAnimator _anim;       // animation (vers le bas)
+
+    private bool _useAttack2Next = false;
+    private Sprite _combatIdleBody = null;
+    private Sprite _combatIdleWeapon = null;
+    private EnemyInstance _currentEnemy;
+    private Coroutine _activeHitCoroutine;
+
+    // Avancée d attaque : position de repos à restaurer si l attaque est interrompue.
+    private Vector3 _lungeOrigin;
+    private bool _lunging = false;
+
+    /// <summary>Flinch (heurt recu) en cours — expose en facade par HeroCombat.IsFlinching.</summary>
+    public bool IsFlinching => _activeHitCoroutine != null;
+
+    /// <summary>Avancée d attaque — lue par HeroRangedCombat via HeroCombat.AttackLunge.</summary>
+    public float AttackLunge => _attackLunge;
+
+    // =========================================================================
+    // Cycle de vie
+    // =========================================================================
+
+    private void Awake()
+    {
+        _combat = GetComponent<HeroCombat>();
+        if (_combat == null) Debug.LogError("[HeroMelee] HeroCombat manquant sur le GO!");
+        _anim = GetComponent<HeroSpriteAnimator>();
+        if (_anim == null) Debug.LogError("[HeroMelee] HeroSpriteAnimator manquant sur le GO!");
+    }
+
+    private void OnEnable()
+    {
+        EventBus.Subscribe<OnPlayerDamaged>(OnPlayerDamaged);
+    }
+    private void OnDisable()
+    {
+        EventBus.Unsubscribe<OnPlayerDamaged>(OnPlayerDamaged);
+    }
+
+    // =========================================================================
+    // DÉGÂTS REÇUS — flinch visuel SANS verrouillage
+    // =========================================================================
+
+    private void OnPlayerDamaged(OnPlayerDamaged evt)
+    {
+        if (_combat != null && _combat.IsAnimating)
+        {
+            Debug.Log("<color=#FF00FF>[HeroMelee]</color> OnPlayerDamaged — flinch BLOQUE (IsAnimating=true)");
+            return;
+        }
+
+        bool fromRight = FindAttackerDirection();
+        Debug.Log("<color=#FF00FF>[HeroMelee]</color> OnPlayerDamaged — flinch (dmg=" + evt.Damage + ")");
+
+        if (_activeHitCoroutine != null)
+        {
+            StopCoroutine(_activeHitCoroutine);
+            _activeHitCoroutine = null;
+        }
+        _activeHitCoroutine = StartCoroutine(PlayHitAnimation(fromRight));
+    }
+
+    private bool FindAttackerDirection()
+    {
+        var hero = HeroController.Instance;
+        if (hero == null) return true;
+        Vector3 heroPos = hero.transform.position;
+
+        var tm = TurnManager.Instance;
+        if (tm != null && tm.CurrentAttacker != null && !tm.CurrentAttacker.IsDead)
+            return tm.CurrentAttacker.transform.position.x > heroPos.x;
+
+        foreach (var ei in EnemyInstance.All)
+        {
+            if (ei == null || ei.IsDead) continue;
+            if (!ei.IsAnimating) continue;
+            return ei.transform.position.x > heroPos.x;
+        }
+        return !_combat.FaceDroite;
+    }
+
+    private IEnumerator PlayHitAnimation(bool attackFromRight)
+    {
+        var hs = HeroState.Instance;
+        bool smOwned = false;
+        if (hs != null && hs.SM != null)
+            smOwned = hs.SM.TryTransitionTo(HeroPhase.Flinching, "PlayHitAnimation start");
+
+        bool lookRight = attackFromRight;
+
+        // Un seul heurt de corps. Armé → on ajoute le calque arme ; désarmé → corps seul.
+        Sprite[] body = _anim.SwordHit(lookRight);
+        Sprite[] weapon;
+        if (_combat.IsInCombat)
+        {
+            weapon = _anim.WeaponArr(lookRight, w => w.hitRight, w => w.hitLeft);
+            _anim.SetWeaponVisible(true);
+        }
+        else
+        {
+            weapon = null;
+            _anim.SetWeaponVisible(false);
+            _anim.WeaponOut = false; // le heurt désarmé range la pose de sélection
+        }
+
+        int n = body != null ? body.Length : 0;
+        for (int i = 0; i < n; i++)
+        {
+            _anim.SetFrame(body, weapon, i);
+            yield return new WaitForSeconds(_anim.HitFrameTime);
+        }
+
+        // Restaurer l idle
+        if (_combat.IsInCombat)
+        {
+            _combat.SetFacing(attackFromRight);
+            ShowIdle();
+        }
+        else
+        {
+            HeroController.Instance?.SetIdleFacing(attackFromRight);
+        }
+
+        _activeHitCoroutine = null;
+
+        if (smOwned && hs != null && hs.SM != null
+            && hs.SM.CurrentPhase == HeroPhase.Flinching)
+            hs.SM.TryTransitionTo(HeroPhase.Idle, "PlayHitAnimation end");
+    }
+
+    // =========================================================================
+    // API publique — COMBAT MELEE (appelee via la facade HeroCombat)
+    // =========================================================================
+
+    public void RequestAttack(EnemyInstance enemy)
+    {
+        if (_combat.IsAnimating) return;
+        if (enemy == null || enemy.IsDead) return;
+
+        _currentEnemy = enemy;
+        UpdateFacing(enemy);
+
+        if (_activeHitCoroutine != null)
+        {
+            StopCoroutine(_activeHitCoroutine);
+            _activeHitCoroutine = null;
+        }
+
+        if (!_combat.IsInCombat) StartCoroutine(DrawThenAttack(enemy));
+        else StartCoroutine(JustAttack(enemy));
+    }
+
+    public void RequestFlee(System.Action onDone)
+    {
+        if (!_combat.IsInCombat) { onDone?.Invoke(); return; }
+        if (_combat.IsAnimating) { StartCoroutine(WaitThenSheath(onDone)); return; }
+        StartCoroutine(SheathThenFlee(onDone));
+    }
+
+    // =========================================================================
+    // Coroutines internes
+    // =========================================================================
+
+    private IEnumerator DrawThenAttack(EnemyInstance enemy)
+    {
+        _combat.SetLocked(true);
+        _combat.SetInCombat(true);
+        _anim.WeaponOut = false; // la sélection cède la main au combat
+
+        // La dégaine fait apparaître l arme.
+        _anim.SetWeaponVisible(true);
+        Sprite[] drawBody = _anim.SwordDraw(_combat.FaceDroite);
+        Sprite[] drawWeapon = _anim.WeaponArr(_combat.FaceDroite, w => w.drawRight, w => w.drawLeft);
+        yield return StartCoroutine(_anim.PlayAnim(drawBody, drawWeapon, _anim.DrawFrameTime));
+
+        _combatIdleBody = _anim.GetLast(drawBody);
+        _combatIdleWeapon = _anim.GetLast(drawWeapon);
+        ShowIdle();
+
+        yield return StartCoroutine(RunAttack(enemy));
+
+        _combat.SetLocked(false);
+        _combat.NotifyActionComplete();
+    }
+
+    private IEnumerator JustAttack(EnemyInstance enemy)
+    {
+        _combat.SetLocked(true);
+        yield return StartCoroutine(RunAttack(enemy));
+        _combat.SetLocked(false);
+        _combat.NotifyActionComplete();
+    }
+
+    /// Attaque : joue corps + arme, inflige les dégâts à la frame de heurt,
+    /// puis attend la fin de la réaction ennemie.
+    private IEnumerator RunAttack(EnemyInstance enemy)
+    {
+        UpdateFacing(enemy);
+        bool right = _combat.FaceDroite;
+
+        Sprite[] body, weapon;
+        float ft;
+        int hitFrame;
+
+        if (!_useAttack2Next)
+        {
+            body = _anim.SwordAttack1(right);
+            weapon = _anim.WeaponArr(right, w => w.attack1Right, w => w.attack1Left);
+            ft = _anim.Attack1FrameTime;
+            hitFrame = _attack1HitFrame;
+            _useAttack2Next = true;
+        }
+        else
+        {
+            body = _anim.SwordAttack2(right);
+            weapon = _anim.WeaponArr(right, w => w.attack2Right, w => w.attack2Left);
+            ft = _anim.Attack2FrameTime;
+            hitFrame = _attack2HitFrame;
+            _useAttack2Next = false;
+        }
+
+        int dmg = Mathf.Max(1, Equipment.Instance?.AttackDamage ?? 1);
+
+        // Avancée vers l ennemi — axe VERTICAL uniquement (haut/bas), jamais gauche/droite :
+        // le déplacement latéral est déjà porté par l animation. Corps + arme bougent
+        // ensemble (l arme est un enfant du héros) donc restent collés.
+        _lungeOrigin = transform.position;
+        _lunging = true;
+        float lungeDir = 0f;
+        if (_attackLunge > 0f && enemy != null)
+        {
+            float dy = enemy.transform.position.y - _lungeOrigin.y;
+            if (Mathf.Abs(dy) > 0.01f) lungeDir = Mathf.Sign(dy); // +1 au-dessus, -1 en dessous
+        }
+
+        // Joue l animation ; inflige les dégâts à hitFrame (1-based) pendant la frappe.
+        int n = body != null ? body.Length : 0;
+        for (int i = 0; i < n; i++)
+        {
+            _anim.SetFrame(body, weapon, i);
+
+            if (lungeDir != 0f && n > 1)
+            {
+                // Aller-retour doux : 0 → pic → 0 sur toute l animation.
+                float prog = (float)i / (n - 1);
+                float off = Mathf.Sin(prog * Mathf.PI) * _attackLunge * lungeDir;
+                transform.position = _lungeOrigin + new Vector3(0f, off, 0f);
+            }
+
+            if (i == hitFrame - 1 && enemy != null && !enemy.IsDead)
+                enemy.ReceiveAttack(dmg);
+            yield return new WaitForSeconds(ft);
+        }
+
+        transform.position = _lungeOrigin; // retour net à la case
+        _lunging = false;
+
+        ShowIdle();
+
+        // Attendre la fin de la réaction ennemie (shake + flash) si encore en cours.
+        if (enemy != null && !enemy.IsDead)
+        {
+            float timeout = 3f, elapsed = 0f;
+            while (enemy != null && !enemy.IsDead && enemy.IsAnimating && elapsed < timeout)
+            {
+                elapsed += Time.deltaTime;
+                yield return null;
+            }
+            if (elapsed >= timeout)
+                Debug.LogWarning("[HeroMelee] RunAttack — timeout attente reaction ennemi");
+            yield return WaitCache.Get(0.15f);
+        }
+    }
+
+    private IEnumerator WaitThenSheath(System.Action onDone)
+    {
+        while (_combat.IsAnimating) yield return null;
+        yield return StartCoroutine(SheathThenFlee(onDone));
+    }
+
+    private IEnumerator SheathThenFlee(System.Action onDone)
+    {
+        _combat.SetLocked(true);
+
+        Sprite[] sheathBody = _anim.SwordSheath(_combat.FaceDroite);
+        Sprite[] sheathWeapon = _anim.WeaponArr(_combat.FaceDroite, w => w.sheathRight, w => w.sheathLeft);
+        yield return StartCoroutine(_anim.PlayAnim(sheathBody, sheathWeapon, _anim.SheathFrameTime));
+
+        _combat.SetInCombat(false);
+        _currentEnemy = null;
+        _anim.WeaponOut = false;
+        _anim.SetWeaponVisible(false); // arme rangée
+
+        _combat.SetLocked(false);
+        HeroController.Instance?.SetIdleSprite();
+
+        onDone?.Invoke();
+        // NotifyActionComplete déféré au déplacement (MoveAlongSegments).
+    }
+
+    private void UpdateFacing(EnemyInstance enemy)
+    {
+        if (enemy == null || HeroController.Instance == null) return;
+        _combat.SetFacing(enemy.transform.position.x
+                    >= HeroController.Instance.transform.position.x);
+    }
+
+    private void ShowIdle()
+    {
+        // 6m-2 : un dormeur ne reprend pas le sprite de combat tant qu il dort.
+        if (_combat.IsSleeping) return;
+
+        // 6k1b : un mort ne revient pas au repos de combat. Benoit avait vu le
+        // heros reprendre le sprite idle en lancant une attaque : l action est
+        // desormais refusee en amont, et si un autre chemin arrive jusqu ici, il
+        // repose le cadavre au lieu de le relever.
+        var hsDead = HeroState.Instance;
+        if (hsDead != null && hsDead.IsDead) { _combat.ShowDeadIdle(); return; }
+
+        _anim.SetBodySprite(_combatIdleBody);
+        _anim.SetWeaponVisible(true);
+        _anim.SetWeaponSprite(_combatIdleWeapon);
+    }
+
+    // =========================================================================
+    // Arrets (appeles par le coeur : StopCombatAnimations / ForceReset)
+    // =========================================================================
+
+    /// <summary>Coupe les anims de combat du melee (attaque + heurt).</summary>
+    public void StopMelee()
+    {
+        StopAllCoroutines();
+        _activeHitCoroutine = null;
+    }
+
+    /// <summary>Reset d urgence du melee : coupe tout, annule une avancee en cours
+    /// (restaure la position), vide l ennemi courant et l enchainement attaque1/2.</summary>
+    public void ForceResetMelee()
+    {
+        StopMelee();
+        if (_lunging) { transform.position = _lungeOrigin; _lunging = false; }
+        _currentEnemy = null;
+        _useAttack2Next = false;
+    }
+}

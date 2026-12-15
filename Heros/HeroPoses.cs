@@ -119,6 +119,16 @@ public class HeroPoses : MonoBehaviour
         // de combat de lui-meme.
     }
 
+    /// <summary>Reset d urgence des poses (chargement / respawn via HeroCombat.ForceReset) :
+    /// coupe la boucle de sommeil ou la chute en cours et remet les drapeaux a zero. Le retour
+    /// a un sprite vivant ou au dead-idle est fait ensuite par HeroState / l appelant.</summary>
+    public void ResetPoses()
+    {
+        StopAllCoroutines();
+        IsSleeping = false;
+        IsPlayingDeath = false;
+    }
+
     /// <summary>
     /// Joue la chute mortelle, une fois, et TIENT la derniere image.
     /// Coupe d abord toutes les anims de combat (sinon un heurt/attaque/rengaine en
