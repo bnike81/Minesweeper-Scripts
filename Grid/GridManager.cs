@@ -108,6 +108,21 @@ public class GridManager : MonoBehaviour, IGridContext, ISaveable
         var cell = GetCell(x, y);
         return cell != null && cell.IsDangerous && cell.IsRevealed;
     }
+
+    /// <summary>
+    /// IGridContext — mur dur (infranchissable marche ET saut) en surface :
+    /// montagne réservée, mer côtière ou terrain non-sol (Cell.IsObstacle), plus
+    /// le hors-bornes. Les arbres/palmiers restent Terrain == Sol : NON durs, donc
+    /// survolables. Reproduit à l'identique l'ancien test de saut (cell == null ||
+    /// cell.IsObstacle) — aucun changement de comportement en surface.
+    /// </summary>
+    public bool IsHardWall(int x, int y)
+    {
+        if (!IsInBounds(x, y)) return true;
+        var cell = GetCell(x, y);
+        return cell == null || cell.IsObstacle;
+    }
+
     public ICellView GetCellView(int x, int y) =>
         MainGrid.Instance?.GetCellView(x, y);
 
@@ -530,6 +545,11 @@ public class GridManager : MonoBehaviour, IGridContext, ISaveable
     // ─── Révélation d'une case ────────────────────────────────────────────────
     public RevealResult RevealCell(int x, int y)
     {
+        // 6m-2 : monde en cours de chargement — grille pas encore générée OU save
+        // auto initiale pas encore écrite. Aucun clic n'agit tant que le monde n'est
+        // pas prêt : le premier clic attend la fin du déploiement + de l'autosave.
+        if (!AutoSave.WorldReady) return RevealResult.AlreadyRevealed;
+
         // Grille pas encore prête (InitializeAsync en cours)
         if (_grid == null) return RevealResult.AlreadyRevealed;
         if (!MinesweeperLogic.IsInBounds(x, y, _currentWidth, _currentHeight))
@@ -644,14 +664,41 @@ public class GridManager : MonoBehaviour, IGridContext, ISaveable
     }
 
     // ─── Extension de grille (Level Up) ───────────────────────────────────────
+    // Agrandit _grid si la hauteur demandée dépasse sa capacité actuelle. Préserve
+    // toutes les cellules existantes (dont leur état révélé). Permet au jeu de s'étendre
+    // vers le haut sans limite de niveau, sans jamais écrire hors bornes. La marge
+    // (×1,5) évite de réallouer à chaque niveau.
+    private void EnsureGridCapacity(int requiredHeight)
+    {
+        int cap = _grid.GetLength(1);
+        if (requiredHeight <= cap) return;
+
+        int newCap = Mathf.Max(requiredHeight, cap + cap / 2);
+        var bigger = new Cell[_currentWidth, newCap];
+        for (int x = 0; x < _currentWidth; x++)
+            for (int y = 0; y < cap; y++)
+                bigger[x, y] = _grid[x, y];
+        _grid = bigger;
+    }
+
     public void ExtendGrid(int newLevel)
     {
         int oldHeight = _currentHeight;
-        _currentHeight += GameManager.Instance.GridHeightExtensionPerLevel;
+        int newHeight = oldHeight + GameManager.Instance.GridHeightExtensionPerLevel;
+
+        // FIX dépassement : le jeu s'étend indéfiniment vers le haut, mais _grid était
+        // pré-alloué pour maxLevel=10 seulement (InitializeGrid). Passé ce cap, cette
+        // boucle écrivait hors du tableau → IndexOutOfRangeException ; pire, _currentHeight
+        // avait déjà été incrémenté, laissant la grille corrompue (hauteur annoncée >
+        // taille réelle) → tout reveal / déplacement d'ennemi (ComputeAllAdjacencies)
+        // replantait ensuite, bloquant le fog. On garantit la capacité AVANT d'écrire,
+        // et on n'avance _currentHeight qu'une fois la place assurée.
+        EnsureGridCapacity(newHeight);
+
+        _currentHeight = newHeight;
         _currentLevel = newLevel;
 
-        // Pas de recopie — on réutilise les tableaux pré-alloués
-        // Initialiser seulement les nouvelles cellules
+        // Initialiser seulement les nouvelles cellules (le tableau a désormais la place)
         for (int x = 0; x < _currentWidth; x++)
             for (int y = oldHeight; y < _currentHeight; y++)
                 _grid[x, y] = new Cell(x, y, BiomeType.Forest);
@@ -911,6 +958,13 @@ public class GridManager : MonoBehaviour, IGridContext, ISaveable
         public int[] terrain;            // TerrainType
         public int[] biome;              // BiomeType
         public int[] flags;              // bits : 1 montagne reservee, 2 plateau, 4 eau
+
+        // 6m-2 : le premier clic a-t-il DÉJÀ été fait (dangers placés) ? Indispensable
+        // pour la save auto initiale, prise AVANT le premier clic : sans ce champ,
+        // _firstClickDone restait à true (hérité de la partie précédente) après un
+        // « Continuer », et le clic suivant ne plaçait jamais les dangers → grille
+        // corrompue (aucun danger) et héros jamais repositionné.
+        public bool firstClickDone;
     }
 
     public string SaveId => "world.grid";
@@ -936,7 +990,8 @@ public class GridManager : MonoBehaviour, IGridContext, ISaveable
             adjacent = new int[n],
             terrain = new int[n],
             biome = new int[n],
-            flags = new int[n]
+            flags = new int[n],
+            firstClickDone = _firstClickDone
         };
 
         for (int x = 0; x < w; x++)
@@ -1013,6 +1068,11 @@ public class GridManager : MonoBehaviour, IGridContext, ISaveable
         _currentWidth = d.width;
         _currentHeight = d.height;
         _currentLevel = d.level > 0 ? d.level : 1;
+
+        // 6m-2 : restaurer l'état du premier clic. Pour la save auto initiale il vaut
+        // false → le prochain clic sera bien traité comme le PREMIER (placement des
+        // dangers + publication d'OnFirstClick → le héros apparaît à la case cliquée).
+        _firstClickDone = d.firstClickDone;
 
         // ─── Reconcilier les ennemis AVANT de redessiner ─────────────────────
         //

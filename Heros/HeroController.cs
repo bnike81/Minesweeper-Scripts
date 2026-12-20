@@ -160,6 +160,89 @@ public class HeroController : MonoBehaviour, ISaveable
         StartCoroutine(_revealer.ApproachAndReveal(_gridPos, target, gm));
     }
 
+    // =========================================================================
+    // A (portails) : APPROCHE PUIS TRANSITION — le heros MARCHE jusqu'a la case
+    // d'entree AVANT d'entrer (grotte / interieur), au lieu de transiter au clic.
+    // Appele par CaveEntranceTrigger / BuildingDoorTrigger. La transition ne se
+    // declenche QUE si le heros atteint reellement la case d'entree.
+    // =========================================================================
+
+    public void ApproachThenEnterCave(int gx, int gy)
+        => StartCoroutine(ApproachThenTransition(gx, gy,
+            () => CaveManager.Instance?.EnterCave(gx, gy)));
+
+    public void ApproachThenEnterBuilding(int gx, int gy)
+        => StartCoroutine(ApproachThenTransition(gx, gy,
+            () => IndoorManager.Instance?.EnterBuilding(gx, gy)));
+
+    private System.Collections.IEnumerator ApproachThenTransition(
+        int gx, int gy, System.Action transition)
+    {
+        // Cheat dev : transition instantanee, sans deplacement.
+        if (GameModeConfig.Instance?.CheatInstantPortals == true) { transition?.Invoke(); yield break; }
+        if (_state == null || !_state.CanMove) yield break;
+        var gm = ActiveGrid.Current;
+        if (gm == null) { transition?.Invoke(); yield break; }
+
+        var portal = new Vector2Int(gx, gy);
+        _pf.BuildBlockedCache();
+
+        // Case ou se tenir pour entrer : le portail s'il est praticable, sinon la case
+        // libre la plus proche (entree de grotte sur une face de montagne = bloquee).
+        var target = _pf.IsBlocked(portal, gm, _gridPos)
+            ? _pf.FindNearestFree(portal, _gridPos, gm)
+            : portal;
+
+        if (_gridPos == target) { transition?.Invoke(); yield break; }   // deja sur place
+
+        _state.CollectOnArrival = false;
+        yield return StartCoroutine(_mover.PathfindAndMove(_gridPos, target, gm));
+
+        // Transition UNIQUEMENT si le heros a reellement atteint la case d'entree.
+        if (_gridPos == target)
+            transition?.Invoke();
+        else
+            EventBus.Publish(new OnNotification
+            { Message = "Impossible d'atteindre l'entree !", Type = NotificationType.Warning });
+    }
+
+    // =========================================================================
+    // A (portails) — SORTIE : meme pattern, mais sur la grille ACTIVE interieur/
+    // grotte (PathfindAndMoveGrid). Le heros MARCHE jusqu'a la case porte/portail
+    // AVANT que la transition de grille se fasse. Exit* sont idempotents, donc le
+    // OnTriggerEnter2D de l'interieur (marche-sur-porte) reste sans danger.
+    // =========================================================================
+
+    public void ApproachThenExitBuilding(int doorX, int doorY)
+        => StartCoroutine(ApproachThenExit(doorX, doorY,
+            () => IndoorManager.Instance?.ExitBuilding(doorX, doorY)));
+
+    public void ApproachThenExitCave(int portalX, int portalY)
+        => StartCoroutine(ApproachThenExit(portalX, portalY,
+            () => CaveManager.Instance?.ExitCave(portalX, portalY)));
+
+    private System.Collections.IEnumerator ApproachThenExit(
+        int gx, int gy, System.Action exit)
+    {
+        // Cheat dev : sortie instantanee, sans deplacement.
+        if (GameModeConfig.Instance?.CheatInstantPortals == true) { exit?.Invoke(); yield break; }
+        if (_state == null || !_state.CanMove) yield break;
+        var gm = ActiveGrid.Current;
+        if (gm == null) { exit?.Invoke(); yield break; }
+
+        var door = new Vector2Int(gx, gy);
+        if (_gridPos == door) { exit?.Invoke(); yield break; }   // deja sur la porte/portail
+
+        _state.CollectOnArrival = false;
+        // La case porte/portail est PRATICABLE pour le deplacement (indoor = sol ; portail de
+        // grotte = ouverture exemptee dans UndergroundGrid.IsBlocked), donc on la vise
+        // DIRECTEMENT : le heros marche DESSUS, puis la transition se fait a l'arrivee.
+        yield return StartCoroutine(_mover.PathfindAndMoveGrid(door, gm));
+
+        // Sortie UNIQUEMENT si le heros a reellement atteint la case porte/portail.
+        if (_gridPos == door) exit?.Invoke();
+    }
+
     // ── Grille active ─────────────────────────────────────────────────────────
     private IGridContext GetActiveGrid() => ActiveGrid.Current;
 
@@ -465,7 +548,17 @@ public class HeroController : MonoBehaviour, ISaveable
 
         // Le heros n etait pas encore apparu quand la partie a ete sauvegardee : ne
         // pas le teleporter sur la case (0,0), le laisser attendre son premier clic.
-        if (!d.hasAppeared) return;
+        //
+        // 6m-2 : et surtout le RENDRE INVISIBLE. Au chargement d une save auto initiale
+        // (prise avant le premier clic) depuis un game over, le heros etait encore
+        // visible a sa position de mort, pose sur du brouillard. On le masque donc,
+        // comme au tout debut d une aventure : il reapparaitra a son premier clic
+        // (OnFirstClick le repositionne et rallume le sprite).
+        if (!d.hasAppeared)
+        {
+            if (_sr != null) _sr.enabled = false;
+            return;
+        }
 
         // ─── 6h3 : LA POSE EST DIFFEREE SI BESOIN ───
         //

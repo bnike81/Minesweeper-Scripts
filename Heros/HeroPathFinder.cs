@@ -145,6 +145,24 @@ public class HeroPathfinder : MonoBehaviour
         if (ActiveGrid.Layer == GridLayer.Indoor && gm.IsBlocked(pos.x, pos.y))
             return true;
 
+        // ── Murs/contours STRUCTURELS de la grotte ────────────────────────────
+        //
+        // Même piège qu'en intérieur, pour une raison voisine : en grotte, les
+        // murs de contour et la roche pleine (_isFloor == false) sont ForceReveal()
+        // dès la génération — ce sont donc des cases RÉVÉLÉES. Le test !IsRevealed
+        // ci-dessous ne peut pas les attraper, et sans délégation le pathfinder les
+        // croyait marchables : le héros traversait alors murs et contours.
+        //
+        // Seul UndergroundGrid.IsBlocked connaît _isFloor. On lui délègue donc en
+        // grotte, exactement comme en intérieur. C'est sûr ici — contrairement à la
+        // surface où marcher sur un piège révélé est voulu : en grotte, IsBlocked
+        // ne bloque NI les pièges NI le sol (révélé comme caché, ce dernier déjà
+        // filtré plus bas), mais seulement les murs/contours, le sol encore caché
+        // et l'ennemi révélé. Les portails (ouvertures) y restent praticables.
+        // Le survol du sol caché, lui, reste géré par le SAUT (IsHardWall), pas ici.
+        if (ActiveGrid.Layer == GridLayer.Underground && gm.IsBlocked(pos.x, pos.y))
+            return true;
+
         if (!IsRevealed(pos, gm)) return true;
         return _cacheBuilt && _blockedCache.Contains(pos);
     }
@@ -391,68 +409,14 @@ public class HeroPathfinder : MonoBehaviour
     // Navigation avec sauts
     // =========================================================================
 
-    // R2b : NavigateWithJumps a ete supprime (code mort). C'etait un doublon
-    // orphelin de HeroMover.NavigateLoop (navigation par sauts reellement
-    // utilisee, extraite en R1b). Aucun appelant, aucun effet runtime.
+    // R2b/J3 : l'ancien systeme de navigation par sauts GLOUTON (NavigateWithJumps,
+    // puis NavigateLoop + FindJumpLanding/launchpad) a ete entierement retire. La
+    // navigation par sauts passe desormais par l'A* UNIFIE (RunAStarJumps +
+    // HeroJumpNavigator.JumpNeighbours + HeroJump.CanJump).
 
     // =========================================================================
     // Helpers de navigation
     // =========================================================================
-
-    // PF-a : la navigation par sauts (FindJumpLanding + ScanJumpFromPos + launchpad
-    // intermediaire) vit desormais sur HeroJumpNavigator. Facades ci-dessous — les
-    // appelants (HeroMover / HeroController via HeroPathfinder.Instance) ne changent pas.
-    public Vector2Int? FindJumpLanding(Vector2Int from, Vector2Int target,
-        IGridContext gm, Vector2Int heroPos, HashSet<Vector2Int> visited = null)
-        => _jumpNav != null ? _jumpNav.FindJumpLanding(from, target, gm, heroPos, visited) : null;
-
-    /// <summary>Launchpad intermediaire trouve lors du dernier FindJumpLanding.</summary>
-    public Vector2Int? PendingLaunchpad => _jumpNav != null ? _jumpNav.PendingLaunchpad : null;
-
-    public Vector2Int? FindLaunchPadFor(Vector2Int from, Vector2Int jumpTarget,
-        IGridContext gm, Vector2Int heroPos, int maxDist)
-    {
-        Vector2Int? best = null;
-        float bestDist = float.MaxValue;
-
-        for (int dx2 = -maxDist; dx2 <= maxDist; dx2++)
-            for (int dy2 = -maxDist; dy2 <= maxDist; dy2++)
-            {
-                var c = new Vector2Int(jumpTarget.x + dx2, jumpTarget.y + dy2);
-                if (!InBounds(c, gm)) continue;
-                var cell = gm.GetCell(c.x, c.y);
-                if (cell == null || !cell.IsRevealed) continue;
-                if (IsBlocked(c, gm, heroPos) && c != from) continue;
-
-                int distToTarget = Mathf.Max(Mathf.Abs(c.x - jumpTarget.x),
-                                             Mathf.Abs(c.y - jumpTarget.y));
-                if (distToTarget < 1 || distToTarget > maxDist) continue;
-
-                float d = Heuristic(c, from);
-                if (d < bestDist) { bestDist = d; best = c; }
-            }
-        return best;
-    }
-
-    public Vector2Int? FindNearestRevealedFrom(Vector2Int pos, IGridContext gm,
-        Vector2Int heroPos)
-    {
-        var dirs = new[]
-        {
-            Vector2Int.up, Vector2Int.down, Vector2Int.left, Vector2Int.right,
-            new Vector2Int(1,1), new Vector2Int(-1,1),
-            new Vector2Int(1,-1), new Vector2Int(-1,-1)
-        };
-        foreach (var d in dirs)
-        {
-            var n = pos + d;
-            if (!InBounds(n, gm)) continue;
-            var cell = gm.GetCell(n.x, n.y);
-            if (cell != null && cell.IsRevealed && !IsBlocked(n, gm, heroPos))
-                return n;
-        }
-        return null;
-    }
 
     public Vector2Int? FindBestLaunchPad(Vector2Int hero, Vector2Int target,
         IGridContext gm)
@@ -569,29 +533,6 @@ public class HeroPathfinder : MonoBehaviour
         return null;
     }
 
-    public void LogNoJump(Vector2Int current, Vector2Int target,
-        IGridContext gm)
-    {
-        Debug.Log("[Hero] Aucun saut depuis " + current + " vers " + target);
-        var dirs = new[] {
-            Vector2Int.up, Vector2Int.down, Vector2Int.left, Vector2Int.right };
-        foreach (var d in dirs)
-        {
-            string line = "  " + d + ": ";
-            for (int dd = 1; dd <= 3; dd++)
-            {
-                var cc = current + d * dd;
-                if (!InBounds(cc, gm)) { line += "[BORD]"; break; }
-                var c2 = gm.GetCell(cc.x, cc.y);
-                if (c2 == null) { line += "[NULL]"; break; }
-                line += c2.IsRevealed
-                    ? (IsBlocked(cc, gm, current) ? "[REV-BLK]" : "[REV-OK]")
-                    : "[FOG]";
-                line += " ";
-            }
-            Debug.Log(line);
-        }
-    }
 }
 
 // R2a : HeroANode vit desormais ici (deplace depuis HeroController) — il n'est

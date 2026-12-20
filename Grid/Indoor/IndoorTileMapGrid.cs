@@ -121,13 +121,25 @@ public class IndoorTilemapGrid : MonoBehaviour, IGridContext
         return false;
     }
 
+    /// <summary>
+    /// IGridContext — mur dur (infranchissable marche ET saut) en intérieur.
+    /// Un intérieur est entièrement révélé d'entrée : il n'y a ni fog ni case
+    /// cachée franchissable, donc aucune distinction entre « bloqué » et « dur ».
+    /// Tout ce qui bloque la marche (mur, collision, hors-bâtiment) bloque aussi
+    /// le saut : IsHardWall reflète exactement IsBlocked, porte effective comprise.
+    /// </summary>
+    public bool IsHardWall(int x, int y) => IsBlocked(x, y);
+
     public RevealResult RevealCell(int x, int y)
     {
         // Utiliser la porte effective (avec correction d'alignement)
         var door = EffectiveDoor;
         if (x == door.x && y == door.y)
         {
-            IndoorManager.Instance?.ExitBuilding(x, y);
+            // Passer par ApproachThenExitBuilding (comme le clic porte) : marche jusqu'a la
+            // porte PUIS sortie, et surtout respecte le cheat dev "instant portals". L'ancien
+            // appel direct a ExitBuilding court-circuitait l'approche ET le cheat.
+            HeroController.Instance?.ApproachThenExitBuilding(x, y);
             return RevealResult.Empty;
         }
         return RevealResult.AlreadyRevealed;
@@ -382,8 +394,8 @@ public class IndoorTilemapGrid : MonoBehaviour, IGridContext
                     TooltipUI.Hide();
                     _tooltipShown = false;
                     var door = EffectiveDoor;
-                    Debug.Log($"[IndoorTilemapGrid] Clic porte ({door.x},{door.y}) → sortie.");
-                    IndoorManager.Instance?.ExitBuilding(door.x, door.y);
+                    Debug.Log($"[IndoorTilemapGrid] Clic porte ({door.x},{door.y}) → marche puis sortie.");
+                    HeroController.Instance?.ApproachThenExitBuilding(door.x, door.y);
                     return;
                 }
             }

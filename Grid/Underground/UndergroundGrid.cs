@@ -150,6 +150,11 @@ public class UndergroundGrid : MonoBehaviour, IGridContext, ISaveable
     public bool IsBlocked(int x, int y)
     {
         if (!IsInBounds(x, y)) return true;
+        // Portails (entree/sortie) : OUVERTURES praticables pour le DEPLACEMENT du heros,
+        // afin qu'il puisse s'y rendre pour transiter de grille — meme si ce sont des cases
+        // de contour (mur visuel). IsFloor reste false, donc revelation / contour / sprites
+        // sont inchanges : seul le pathfinding les voit comme franchissables.
+        if (IsEntryPortal(x, y) || IsExitPortal(x, y)) return false;
         // Mur de contour ou roche = bloqué
         if (_isFloor != null && !_isFloor[x, y]) return true;
         var cell = _grid?[x, y];
@@ -159,6 +164,22 @@ public class UndergroundGrid : MonoBehaviour, IGridContext, ISaveable
         // Ennemi révélé vivant = bloqué (héros s'arrête adjacent)
         if (cell.IsEnemy) return true;
         return false;
+    }
+
+    /// <summary>
+    /// IGridContext — mur dur (infranchissable marche ET saut) en grotte :
+    /// tout ce qui n'est PAS du sol (_isFloor == false) — murs de contour et roche
+    /// pleine — plus le hors-bornes. Le SOL (révélé ou encore caché sous le
+    /// brouillard) n'est jamais dur : c'est précisément le « hidden rock »
+    /// survolable, équivalent des arbres/fog de surface. Les portails (ouvertures
+    /// de contour praticables) sont exemptés comme pour IsBlocked, afin qu'une
+    /// trajectoire de saut qui les frôle ne soit pas faussement bloquée.
+    /// </summary>
+    public bool IsHardWall(int x, int y)
+    {
+        if (!IsInBounds(x, y)) return true;
+        if (IsEntryPortal(x, y) || IsExitPortal(x, y)) return false;
+        return !IsFloor(x, y);
     }
 
     public RevealResult RevealCell(int x, int y)

@@ -60,7 +60,18 @@ public static class SaveGuard
     /// parce qu il ne trouve pas le gestionnaire de tours serait pire que le mal :
     /// la sauvegarde doit echouer sur un etat sale, pas sur une scene incomplete.
     /// </summary>
-    public static bool CanSaveNow(out string raison)
+    public static bool CanSaveNow(out string raison) => CanSaveNow(out raison, false);
+
+    /// <summary>
+    /// systemSnapshot : sauvegarde SYSTÈME (non déclenchée par le joueur), telle que
+    /// la save initiale automatique au démarrage d'une aventure — prise APRÈS la
+    /// génération de la grille mais AVANT le premier clic, donc alors que le héros
+    /// n'est pas encore entré en jeu. Dans ce cas on saute le bloc « héros
+    /// disponible » (HasAppeared / IsMoving / IsJumping / IsCalculating / IsUILocked)
+    /// qui, légitimement, refuserait. On GARDE les vérifs essentielles : partie en
+    /// cours, aucune transition de zone, aucun combat — toutes vraies au démarrage.
+    /// </summary>
+    public static bool CanSaveNow(out string raison, bool systemSnapshot)
     {
         // ─── La partie est-elle en cours ? ───
         var gm = GameManager.Instance;
@@ -100,8 +111,11 @@ public static class SaveGuard
         }
 
         // ─── Le heros est-il disponible ? ───
+        // Sauté pour une save SYSTÈME : au démarrage, le héros n'est pas encore
+        // apparu (c'est précisément l'état « grille générée, avant premier clic »
+        // qu'on veut capturer), donc ces vérifs refuseraient à tort.
         var hs = HeroState.Instance;
-        if (hs != null)
+        if (!systemSnapshot && hs != null)
         {
             if (!hs.HasAppeared)
             {

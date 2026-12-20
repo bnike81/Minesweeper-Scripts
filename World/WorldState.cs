@@ -56,6 +56,11 @@ public class WorldState : MonoBehaviour, ISaveable
         if (_host != null) return;
         var go = new GameObject("WorldState");
         _host = go.AddComponent<WorldState>();
+
+        // 6m-2 BUILD FIX : hote runtime persistant (voir DeathSequence). Sans cela
+        // il est detruit au changement de scene dans le .exe, et l etat du monde
+        // n a plus d hote entre les scenes.
+        DontDestroyOnLoad(go);
     }
 
     private static WorldState H()

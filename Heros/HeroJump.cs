@@ -71,9 +71,11 @@ public class HeroJump : MonoBehaviour
         if (IsJumping) return false;
 
         var cell = gm.GetCell(target.x, target.y);
-        // Cible interdite : révélée, ou obstacle (mur, eau, montagne, plateau
-        // verrouillé) — on ne peut jamais atterrir dessus ni franchir ainsi.
-        if (cell == null || cell.IsRevealed || cell.IsObstacle) return false;
+        // Cible interdite : révélée, ou MUR DUR (montagne, mer, mur/contour de
+        // grotte, mur de bâtiment) — on ne peut jamais atterrir dessus ni franchir
+        // ainsi. La grille décide ce qui est dur via IsHardWall : en grotte, le sol
+        // caché sous le brouillard N'EST PAS dur, donc reste une cible de saut valide.
+        if (cell == null || cell.IsRevealed || gm.IsHardWall(target.x, target.y)) return false;
 
         int dist = Mathf.Max(
             Mathf.Abs(target.x - from.x),
@@ -132,7 +134,9 @@ public class HeroJump : MonoBehaviour
     {
         var cell = gm.GetCell(target.x, target.y);
         if (cell == null) return false;
-        if (cell.IsObstacle) return false;
+        // Mur dur = jamais une cible de saut (montagne/mer en surface, mur/contour
+        // en grotte). Le sol caché de grotte, lui, n'est pas dur : saut autorisé.
+        if (gm.IsHardWall(target.x, target.y)) return false;
 
         int dist = Mathf.Max(
             Mathf.Abs(target.x - from.x),
@@ -158,7 +162,10 @@ public class HeroJump : MonoBehaviour
             int x = from.x + Mathf.RoundToInt((float)dx * i / steps);
             int y = from.y + Mathf.RoundToInt((float)dy * i / steps);
             var c = gm.GetCell(x, y);
-            if (c == null || c.IsObstacle) return false; // mur sur la trajectoire
+            // Survol autorisé seulement des cases cachées franchissables : un MUR
+            // DUR sur la trajectoire (montagne/mer en surface, mur/contour de grotte)
+            // bloque le saut. En grotte, le sol caché n'est pas dur → survolable.
+            if (c == null || gm.IsHardWall(x, y)) return false; // mur dur sur la trajectoire
         }
         return true;
     }

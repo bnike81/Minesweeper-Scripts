@@ -67,6 +67,12 @@ public class GameOverScreen : MonoBehaviour
         if (Instance != null) return;
         var go = new GameObject("GameOverScreen");
         go.AddComponent<GameOverScreen>();
+
+        // 6m-2 BUILD FIX : hote runtime persistant (voir DeathSequence). Sans cela
+        // il est detruit au changement de scene dans le .exe, et l ecran de game
+        // over (bouton Continuer) n existe plus quand la mort survient. Son canvas
+        // est enfant de cet hote, donc il suit. Comme GameManager.
+        DontDestroyOnLoad(go);
     }
 
     private void Awake()
