@@ -330,6 +330,21 @@ public class HeroState : MonoBehaviour
             if (tm != null && tm.IsActive && !tm.IsHeroTurn)
             {
                 _blockTimer = 0f;
+                _lastWatchdogPos = CurrentGridPos();
+                return;
+            }
+
+            // PROGRESSION : un long deplacement (ex. 50 cases ≈ 10 s a MoveSpeed 5)
+            // garde IsMoving vrai bien au-dela de 3 s — ce n est PAS un blocage. Tant
+            // que la case du heros CHANGE, il avance : on remet le timer a zero. On ne
+            // compte le temps que lorsque la position N AVANCE PLUS. Sans ca, le
+            // watchdog tuait tout trajet de plus de 3 s (ResetAll -> NotAppeared ->
+            // heros fige : deplacement/attaque morts, etat corrompu).
+            var pos = CurrentGridPos();
+            if (pos != _lastWatchdogPos)
+            {
+                _lastWatchdogPos = pos;
+                _blockTimer = 0f;
                 return;
             }
 
@@ -344,6 +359,17 @@ public class HeroState : MonoBehaviour
         else
         {
             _blockTimer = 0f;
+            _lastWatchdogPos = CurrentGridPos();
         }
+    }
+
+    // Position de grille courante du heros (pour la detection de progression du
+    // watchdog). Vector2Int.zero si le controleur n est pas encore pret — peu
+    // importe, on compare seulement des changements.
+    private Vector2Int _lastWatchdogPos = new Vector2Int(int.MinValue, int.MinValue);
+    private Vector2Int CurrentGridPos()
+    {
+        var hc = HeroController.Instance;
+        return hc != null ? hc.GridPosition : Vector2Int.zero;
     }
 }

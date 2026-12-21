@@ -295,6 +295,34 @@ public class HeroJump : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Annule un saut EN COURS proprement. A appeler quand un teleport (entree/sortie
+    /// de grotte ou de batiment) interrompt le heros : la coroutine de saut est alors
+    /// coupee AVANT d atteindre sa fin, donc IsJumping resterait VRAI pour toujours —
+    /// et comme HeroState.IsBlocked inclut IsJumping, CanMove resterait faux : le
+    /// heros serait bloque, incapable de bouger, apres la transition (bug « entre en
+    /// grotte via le saut sur le portail puis reste fige »). On refait donc ici ce que
+    /// la fin de JumpRoutine aurait fait : couper la coroutine, lever IsJumping,
+    /// deverrouiller le heros, remettre le sprite Idle et sortir la FSM de Jumping.
+    /// </summary>
+    public void CancelJump()
+    {
+        if (!IsJumping) return;
+
+        StopAllCoroutines();
+        IsJumping = false;
+
+        if (_hero != null)
+        {
+            _hero.IsLocked = false;
+            _hero.RestoreIdleSprite();
+        }
+
+        var hs = HeroState.Instance;
+        if (hs != null && hs.SM != null && hs.SM.CurrentPhase == HeroPhase.Jumping)
+            hs.TryTransition(HeroPhase.Idle, "HeroJump.CancelJump");
+    }
+
     // -------------------------------------------------------------------------
 
     private Sprite[] GetJumpSprites(Vector2Int dir)

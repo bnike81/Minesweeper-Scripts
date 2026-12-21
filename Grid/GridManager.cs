@@ -326,7 +326,12 @@ public class GridManager : MonoBehaviour, IGridContext, ISaveable
             ? new System.Random(_randomSeed)
             : new System.Random();
 
-        int maxLevel = 10;
+        // DOIT correspondre a PlayerStats._maxLevel (Inspector) : ce tableau de donnees
+        // _grid est dimensionne une fois pour la hauteur MAX (tous niveaux). Si ce
+        // nombre est plus petit que le niveau max reel, les rangees des niveaux
+        // superieurs deborderaient _grid. (Les vues _cellViews, elles, s agrandissent
+        // a la demande cote MainGrid.)
+        int maxLevel = 15;
         int maxHeight = gm.StartGridHeight + gm.GridHeightExtensionPerLevel * maxLevel;
         _grid = new Cell[_currentWidth, maxHeight];
         // _cellViews géré par MainGrid
@@ -1088,6 +1093,11 @@ public class GridManager : MonoBehaviour, IGridContext, ISaveable
         // seul. Il faut donc redessiner explicitement les quatre choses qui, en jeu
         // normal, reagissent a une revelation :
 
+        // 0. 6m-2 : si la grille restaurée est plus courte que ce qui est affiché
+        //    (autosave niveau 1 après être monté plus haut), détruire les vues des
+        //    rangées au-dessus — sinon leur décor (sol/arbres/palmiers) reste orphelin.
+        MainGrid.Instance?.ClearViewsAtAndAbove(d.height);
+
         // 1. les vues de case : contenu, chiffre, icone, ennemi
         MainGrid.Instance?.RefreshAllCellViews();
 
@@ -1096,7 +1106,12 @@ public class GridManager : MonoBehaviour, IGridContext, ISaveable
         MainGrid.Instance?.RefreshAllTreeColumns();
 
         // 3. le brouillard
-        FogOfWar.Instance?.RefreshAll();
+        // 6m-2 : reconstruction COMPLÈTE (pas un simple RefreshAll). Après un
+        // « Continuer », les overlays de brouillard d'avant la mort sont périmés —
+        // sans quoi des cases redevenues cachées restaient sans brouillard et leur
+        // fond « hidden ground » transparaissait (contour de la zone découverte,
+        // s'accumulant à chaque mort). RebuildFor repart de zéro pour la taille restaurée.
+        FogOfWar.Instance?.RebuildFor(d.width, d.height);
 
         // 4. les objets de monde — maisons, campements, marchands, fermes. Leur verrou
         //    de revelation est a sens unique en jeu ; ResyncAll le relit dans les deux

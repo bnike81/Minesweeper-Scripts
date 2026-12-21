@@ -324,6 +324,21 @@ public class SaveSystem : MonoBehaviour
 
         Debug.Log($"[Save] Sauvegarde chargee : {restored} morceau(x) restaure(s) " +
                   $"sur {ordered.Count} systeme(s).");
+
+        // Monde recharge : signal unique, APRES toutes les restaurations, pour que les
+        // decors (ferme/moutons, montagnes/HighGrid) et les vues de case se
+        // re-synchronisent. Au chargement aucun evenement de grille ne part tout seul.
+        var gm = GridManager.Instance;
+        if (gm != null)
+        {
+            EventBus.Publish(new OnWorldReloaded
+            {
+                Width = gm.Width,
+                Height = gm.Height,
+                Level = gm.CurrentLevel
+            });
+        }
+
         return true;
     }
 

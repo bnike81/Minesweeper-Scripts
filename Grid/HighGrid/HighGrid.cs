@@ -119,9 +119,19 @@ public class HighGrid : MonoBehaviour
 
     private void RebuildVisuals()
     {
+        // Le calque DOIT etre actif avant de (re)construire : RebuildVisuals n est
+        // appele que depuis RegisterPlateau, donc au spawn d une montagne — ce qui a
+        // toujours lieu en SURFACE. Si le GameObject etait reste inactif (cache par le
+        // rideau du game over, ou par SceneLoader apres un passage en grotte, et pas
+        // encore reactive au bon moment), deux choses cassaient : GetComponentInChildren
+        // n explore pas les enfants inactifs (-> composants recrees VIDES, sans sprites),
+        // et les sprites crees sous un parent inactif restaient invisibles. D ou « la
+        // base apparait mais pas le plateau » a la regeneration. On force l etat actif.
+        if (!gameObject.activeSelf) gameObject.SetActive(true);
+
         // Chercher les GOs enfants existants (placés dans la hiérarchie)
-        if (_visuals == null) _visuals = GetComponentInChildren<HighGridVisuals>();
-        if (_fog == null) _fog = GetComponentInChildren<HighGridFog>();
+        if (_visuals == null) _visuals = GetComponentInChildren<HighGridVisuals>(true);
+        if (_fog == null) _fog = GetComponentInChildren<HighGridFog>(true);
 
         // Si pas trouvés, les créer dynamiquement
         if (_visuals == null)
@@ -158,6 +168,36 @@ public class HighGrid : MonoBehaviour
     }
 
     public Dictionary<(int, int), Cell> GetAllCells() => _cells;
+
+    /// <summary>
+    /// Efface tout le plateau (cases, limites, visuels, fog). Appele au rechargement
+    /// quand l etat charge est ANTERIEUR a l apparition de la montagne (niveau charge
+    /// sous le niveau d apparition) : le plateau d avant le game over n a plus lieu
+    /// d etre, il sera reconstruit par le MountainSpawner a la prochaine montee. Sans
+    /// ca, l ancien plateau reste flottant au-dessus de la grille revenue au niveau 1.
+    /// </summary>
+    public void Clear()
+    {
+        _cells.Clear();
+        _globalLeftAtY.Clear();
+        _globalRightAtY.Clear();
+        _minY = int.MaxValue;
+        _maxY = int.MinValue;
+        _visualsCreated = false;
+
+        // NE PAS detruire _visuals / _fog : ce sont les composants CONFIGURES dans
+        // l Inspector (sprites sol et arbres du plateau). Les detruire forcerait
+        // RebuildVisuals a en recreer via AddComponent au prochain RegisterPlateau —
+        // des composants VIDES, sans sprites -> plateau invisible (seul le fog, qui
+        // genere son sprite par code, reapparaissait). On GARDE les composants et on
+        // les reinitialise sur des cases vides : ils effacent leurs sprites enfants et
+        // il n y a plus rien a dessiner. A la remontee, RegisterPlateau -> Initialize
+        // les reconstruit AVEC leurs sprites, identique au premier spawn.
+        if (_visuals != null) _visuals.Initialize(this);
+        if (_fog != null) _fog.Initialize(this, _visuals);
+
+        Debug.Log("[HighGrid] Plateau efface (composants conserves, cases videes).");
+    }
 
     /// <summary>
     /// Pas de case, lu dans GridGeometry (source de vérité du projet) et non plus

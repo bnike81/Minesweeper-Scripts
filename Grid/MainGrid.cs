@@ -99,6 +99,7 @@ public class MainGrid : MonoBehaviour
         GridManager.OnCellViewRefreshRequested += RefreshCellViewAt;
         GridManager.OnCellViewFlushRequested += FlushDirtyTreeColumns;
         GridManager.OnCellViewRefreshNeighboursRequested += RefreshCellAndNeighbours;
+        EventBus.Subscribe<OnWorldReloaded>(OnWorldReloaded);
     }
 
     private void OnDisable()
@@ -106,6 +107,55 @@ public class MainGrid : MonoBehaviour
         GridManager.OnCellViewRefreshRequested -= RefreshCellViewAt;
         GridManager.OnCellViewFlushRequested -= FlushDirtyTreeColumns;
         GridManager.OnCellViewRefreshNeighboursRequested -= RefreshCellAndNeighbours;
+        EventBus.Unsubscribe<OnWorldReloaded>(OnWorldReloaded);
+    }
+
+    // ── Monde recharge : recoller les vues au biome restaure ──────────────────
+    //
+    // Au chargement, GridManager restaure les biomes des cases (y compris la plage
+    // peinte par BeachGenerator) puis fait un RefreshAllCellViews — qui ne fait que
+    // .Refresh() sur la vue EXISTANTE, sans la reinstancier. Une case dont le biome a
+    // change (p.ex. passee en Plage) garde donc son ANCIEN prefab : une case Foret
+    // affichant une vue Plage montre le "hidden ground" plage au lieu de la canopee
+    // foret, surtout aux frontieres palmier<->arbre, et ca s aggrave a chaque
+    // Continuer. On re-instancie ici les vues dont le type ne colle pas au biome.
+    private void OnWorldReloaded(OnWorldReloaded e)
+    {
+        if (_cellViews == null) return;
+        var gm = GridManager.Instance;
+        if (gm == null) return;
+
+        int w = gm.Width, h = gm.Height;
+        int vw = _cellViews.GetLength(0), vh = _cellViews.GetLength(1);
+
+        var mismatched = new List<Vector2Int>();
+        for (int x = 0; x < w && x < vw; x++)
+            for (int y = 0; y < h && y < vh; y++)
+            {
+                var cell = gm.Grid[x, y];
+                if (cell == null) continue;
+                var view = _cellViews[x, y];
+                if (view == null) continue;
+
+                bool biomeBeach = cell.Biome == BiomeType.Beach;
+                bool biomeForest = cell.Biome == BiomeType.Forest;
+                bool viewBeach = view is BeachCellView;
+                bool viewForest = view is ForestCellView;
+
+                if ((biomeBeach && !viewBeach) || (biomeForest && !viewForest))
+                    mismatched.Add(new Vector2Int(x, y));
+            }
+
+        if (mismatched.Count > 0)
+        {
+            RespawnCells(mismatched);
+            Debug.Log($"[MainGrid] Monde recharge : {mismatched.Count} vue(s) " +
+                      $"re-instanciee(s) (biome incoherent avec le prefab).");
+        }
+
+        // La canopee se calcule PAR COLONNE : la recomposer apres coup, sinon les
+        // transitions foret<->plage gardent l etat d avant le chargement.
+        RefreshAllTreeColumns();
     }
 
     // =========================================================================
@@ -141,6 +191,13 @@ public class MainGrid : MonoBehaviour
             int maxH = yEnd + 10 * (GameManager.Instance?.GridHeightExtensionPerLevel ?? 16);
             _cellViews = new ICellView[gm.Width, Mathf.Max(yEnd, maxH)];
             Debug.Log($"[MainGrid] _cellViews alloué [{gm.Width}×{maxH}]");
+        }
+        else if (yEnd > _cellViews.GetLength(1) || gm.Width > _cellViews.GetLength(0))
+        {
+            // La grille grandit indéfiniment vers le haut : si l'extension dépasse la
+            // capacité pré-allouée, AGRANDIR le tableau en RECOPIANT les vues existantes
+            // (sans les détruire). Évite l'IndexOutOfRange en boucle dans SpawnOneCellView.
+            EnsureCellViewsCapacity(gm.Width, yEnd);
         }
 
         _spawnQueue.Enqueue(new SpawnJob
@@ -215,11 +272,44 @@ public class MainGrid : MonoBehaviour
 
     // ── Spawn d'une case ─────────────────────────────────────────────────────
 
+    // ── Agrandissement du tableau de vues (préserve les vues existantes) ──────
+    // Appelé quand une extension dépasse la capacité pré-allouée. On alloue un
+    // tableau plus grand, on recopie TOUTES les vues déjà créées, puis on remplace
+    // la référence. Aucune vue n'est détruite => pas de "trou" visuel.
+    private void EnsureCellViewsCapacity(int neededW, int neededH)
+    {
+        if (_cellViews != null
+            && neededW <= _cellViews.GetLength(0)
+            && neededH <= _cellViews.GetLength(1))
+            return;
+
+        int oldW = _cellViews?.GetLength(0) ?? 0;
+        int oldH = _cellViews?.GetLength(1) ?? 0;
+
+        int ext = GameManager.Instance?.GridHeightExtensionPerLevel ?? 16;
+        int newW = Mathf.Max(oldW, neededW);
+        // Marge de 10 niveaux pour ne pas réallouer à chaque montée.
+        int newH = Mathf.Max(oldH, neededH + 10 * ext);
+
+        var bigger = new ICellView[newW, newH];
+        for (int x = 0; x < oldW; x++)
+            for (int y = 0; y < oldH; y++)
+                bigger[x, y] = _cellViews[x, y];
+
+        _cellViews = bigger;
+        Debug.Log($"[MainGrid] _cellViews agrandi [{oldW}×{oldH}] → [{newW}×{newH}]");
+    }
+
     private void SpawnOneCellView(GridManager gm, int x, int y, int yStart)
     {
         // Préfab : priorité MainGrid._cellPrefab, fallback GridManager.CellPrefab
         var basePrefab = _cellPrefab ?? gm.CellPrefab;
         if (basePrefab == null) return;
+
+        // Garde défensive : si (x,y) dépasse encore le tableau, l'agrandir plutôt
+        // que de crasher en boucle (IndexOutOfRange à la ligne _cellViews[x, y] = …).
+        if (_cellViews == null || x >= _cellViews.GetLength(0) || y >= _cellViews.GetLength(1))
+            EnsureCellViewsCapacity(x + 1, y + 1);
 
         // Position monde : formule partagée (GridGeometry), identique à l arène.
         Vector3 world = GridGeometry.CellToWorld(x, y, gm.CellSize, gm.CellSpacing, 0f);
@@ -435,6 +525,39 @@ public class MainGrid : MonoBehaviour
         for (int x = 0; x < gm.Width; x++)
             for (int y = 0; y < gm.Height; y++)
                 _cellViews[x, y]?.Refresh();
+    }
+
+    /// <summary>
+    /// 6m-2 : au CHARGEMENT d'une grille plus PETITE (ex. autosave de niveau 1 après
+    /// être monté plus haut), détruit les vues de case des rangées AU-DESSUS de la
+    /// hauteur restaurée. Sans ça, le sol/les arbres/les palmiers des chunks
+    /// supérieurs restaient affichés (décor orphelin). On remet les slots à null : un
+    /// futur ré-agrandissement les re-déploiera normalement (StartSpawning recrée les
+    /// slots null, sans toucher aux rangées conservées en dessous).
+    /// </summary>
+    public void ClearViewsAtAndAbove(int height)
+    {
+        if (_cellViews == null) return;
+        int w = _cellViews.GetLength(0);
+        int h = _cellViews.GetLength(1);
+        if (height < 0) height = 0;
+
+        for (int x = 0; x < w; x++)
+            for (int y = height; y < h; y++)
+            {
+                var old = _cellViews[x, y];
+                if (old is MonoBehaviour mb && mb != null)
+                {
+                    CellViewCuller.Instance?.UnregisterCell(x, y);
+                    Destroy(mb.gameObject);
+                }
+                _cellViews[x, y] = null;
+            }
+
+        // La canopée se calcule PAR COLONNE : rafraîchir celles touchées pour que les
+        // ouvertures/raccords d'arbres restants soient recalculés sans les rangées
+        // supprimées.
+        for (int x = 0; x < w; x++) RefreshTreeColumn(x);
     }
 
     public IEnumerator RefreshAllCellViewsAsync(int perFrame = 50)

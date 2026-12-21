@@ -23,8 +23,9 @@ public class PlayerStats : MonoBehaviour, ISaveable
 
     [SerializeField] private float _xpExponent = 1.4f;
 
-    [Tooltip("Niveau maximum atteignable")]
-    [SerializeField] private int _maxLevel = 10;
+    [Tooltip("Niveau maximum atteignable. DOIT correspondre au maxLevel de GridManager " +
+             "(dimensionnement initial de la grille de donnees).")]
+    [SerializeField] private int _maxLevel = 15;
 
     [Header("═══ État Courant (Lecture seule) ═══")]
     // Vérité HP = DEMI-CŒURS (1 cœur = 2 demis). Tout l interne compte en demis ;

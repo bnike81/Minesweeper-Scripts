@@ -145,6 +145,13 @@ public class HeroController : MonoBehaviour, ISaveable
         _revealer?.StopAllCoroutines();
         _attackRouter?.StopAllCoroutines();
         _inputRouter?.StopAllCoroutines();           // R1e : Update demarre les coroutines ici
+
+        // Un saut en cours (entree/sortie de zone pendant le saut sur un portail) doit
+        // etre ANNULE proprement : sa coroutine vit sur HeroJump, pas ici, et si on la
+        // laissait coupee a mi-vol, IsJumping resterait vrai => IsBlocked vrai =>
+        // CanMove faux => heros fige apres le teleport. CancelJump refait la fin du
+        // saut (IsJumping=false, deverrouille, Idle).
+        HeroJump.Instance?.CancelJump();
     }
 
     /// <summary>

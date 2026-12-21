@@ -52,6 +52,9 @@ public class GameOverScreen : MonoBehaviour
     private Coroutine _fade;
     private bool _construite;
 
+    // Continuer sequence : en attente de la remontee en surface avant de charger.
+    private bool _attenteSurfacePourCharger;
+
     public bool Visible { get; private set; }
 
     /// <summary>L emplacement reserve au contenu futur (PNJ, partie jouable). Vide pour l instant.</summary>
@@ -93,6 +96,13 @@ public class GameOverScreen : MonoBehaviour
         GameOverCurtain.RideauEnPlace -= OnRideauEnPlace;
         EventBus.Unsubscribe<OnRunEnded>(OnRunEnded);
         EventBus.Unsubscribe<OnRunStarted>(OnRunStarted);
+
+        // Ne pas laisser trainer l abonnement de la sequence Continuer.
+        if (_attenteSurfacePourCharger)
+        {
+            _attenteSurfacePourCharger = false;
+            EventBus.Unsubscribe<OnZoneTransitionComplete>(OnSurfacePreteCharger);
+        }
     }
 
     // =========================================================================
@@ -148,7 +158,66 @@ public class GameOverScreen : MonoBehaviour
         // L ecran s en va tout de suite ; le monde revient dessous.
         Cacher(immediat: true);
 
-        if (SaveSystem.HasSave(_slot) && SaveSystem.Load(_slot))
+        // Aucune sauvegarde (jamais repose a un feu de camp, et pas d autosave) :
+        // on repart a neuf.
+        if (!SaveSystem.HasSave(_slot))
+        {
+            Debug.Log("<color=#AAFFFF>[GameOver]</color> Continuer -> pas de sauvegarde, nouvelle partie.");
+            GameManager.Instance?.StartNewRun();
+            return;
+        }
+
+        // ─── UNIFICATION : on charge TOUJOURS depuis la surface ──────────────────
+        // Si le heros est mort dans une sous-zone (grotte / interieur), on rejoue d
+        // abord la VRAIE remontee en surface, puis on charge seulement une fois la
+        // surface active. Sinon GridManager (rang 10) redessine la surface et
+        // reconstruit le brouillard PENDANT que la grotte est encore la couche active
+        // (fog non integre, grille bloquee), et la grotte / ses ennemis ne sont jamais
+        // demontes par la vraie transition -> ils restent presents apres le Continuer.
+        // Charger depuis la surface rend aussi le cas feu-de-camp plus simple : une
+        // seule transition (surface -> interieur) au lieu du cas grotte -> interieur.
+        var layer = ActiveGrid.Layer;
+        if (layer == GridLayer.Underground)
+        {
+            _attenteSurfacePourCharger = true;
+            EventBus.Subscribe<OnZoneTransitionComplete>(OnSurfacePreteCharger);
+            Debug.Log("<color=#AAFFFF>[GameOver]</color> Continuer -> mort en grotte : remontee surface puis chargement.");
+            CaveManager.Instance?.ExitToSurface();
+            return;
+        }
+        if (layer == GridLayer.Indoor)
+        {
+            _attenteSurfacePourCharger = true;
+            EventBus.Subscribe<OnZoneTransitionComplete>(OnSurfacePreteCharger);
+            Debug.Log("<color=#AAFFFF>[GameOver]</color> Continuer -> mort en interieur : sortie surface puis chargement.");
+            IndoorManager.Instance?.ExitBuilding();
+            return;
+        }
+
+        // Deja en surface : chargement direct.
+        ChargerEtReprendre();
+    }
+
+    // 2e temps : la surface est prete (fin de la remontee) -> on charge maintenant,
+    // dans le bon contexte. On n agit que sur MainGrid et on se desabonne aussitot.
+    private void OnSurfacePreteCharger(OnZoneTransitionComplete e)
+    {
+        if (e.Zone != SceneLoader.ZoneScene.MainGrid) return;
+        if (!_attenteSurfacePourCharger)
+        {
+            EventBus.Unsubscribe<OnZoneTransitionComplete>(OnSurfacePreteCharger);
+            return;
+        }
+        _attenteSurfacePourCharger = false;
+        EventBus.Unsubscribe<OnZoneTransitionComplete>(OnSurfacePreteCharger);
+
+        Debug.Log("<color=#AAFFFF>[GameOver]</color> Continuer -> surface prete, chargement.");
+        ChargerEtReprendre();
+    }
+
+    private void ChargerEtReprendre()
+    {
+        if (SaveSystem.Load(_slot))
         {
             // Load ne touche pas l etat : sans ca, le jeu resterait gele (timeScale 0).
             GameManager.Instance?.ChangeState(GameState.Playing);
@@ -156,8 +225,7 @@ public class GameOverScreen : MonoBehaviour
             return;
         }
 
-        // Aucune sauvegarde (jamais repose a un feu de camp) : on repart a neuf.
-        Debug.Log("<color=#AAFFFF>[GameOver]</color> Continuer -> pas de sauvegarde, nouvelle partie.");
+        Debug.Log("<color=#AAFFFF>[GameOver]</color> Continuer -> echec du chargement, nouvelle partie.");
         GameManager.Instance?.StartNewRun();
     }
 
