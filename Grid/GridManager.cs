@@ -108,6 +108,21 @@ public partial class GridManager : MonoBehaviour, IGridContext, ISaveable
         var cell = GetCell(x, y);
         return cell != null && cell.IsDangerous && cell.IsRevealed;
     }
+
+    /// <summary>
+    /// IGridContext — mur dur (infranchissable marche ET saut) en surface :
+    /// montagne réservée, mer côtière ou terrain non-sol (Cell.IsObstacle), plus
+    /// le hors-bornes. Les arbres/palmiers restent Terrain == Sol : NON durs, donc
+    /// survolables. Reproduit à l'identique l'ancien test de saut (cell == null ||
+    /// cell.IsObstacle) — aucun changement de comportement en surface.
+    /// </summary>
+    public bool IsHardWall(int x, int y)
+    {
+        if (!IsInBounds(x, y)) return true;
+        var cell = GetCell(x, y);
+        return cell == null || cell.IsObstacle;
+    }
+
     public ICellView GetCellView(int x, int y) =>
         MainGrid.Instance?.GetCellView(x, y);
 
@@ -380,6 +395,11 @@ public partial class GridManager : MonoBehaviour, IGridContext, ISaveable
     // ─── Révélation d'une case ────────────────────────────────────────────────
     public RevealResult RevealCell(int x, int y)
     {
+        // 6m-2 : monde en cours de chargement — grille pas encore générée OU save
+        // auto initiale pas encore écrite. Aucun clic n'agit tant que le monde n'est
+        // pas prêt : le premier clic attend la fin du déploiement + de l'autosave.
+        if (!AutoSave.WorldReady) return RevealResult.AlreadyRevealed;
+
         // Grille pas encore prête (InitializeAsync en cours)
         if (_grid == null) return RevealResult.AlreadyRevealed;
         if (!MinesweeperLogic.IsInBounds(x, y, _currentWidth, _currentHeight))
@@ -494,14 +514,41 @@ public partial class GridManager : MonoBehaviour, IGridContext, ISaveable
     }
 
     // ─── Extension de grille (Level Up) ───────────────────────────────────────
+    // Agrandit _grid si la hauteur demandée dépasse sa capacité actuelle. Préserve
+    // toutes les cellules existantes (dont leur état révélé). Permet au jeu de s'étendre
+    // vers le haut sans limite de niveau, sans jamais écrire hors bornes. La marge
+    // (×1,5) évite de réallouer à chaque niveau.
+    private void EnsureGridCapacity(int requiredHeight)
+    {
+        int cap = _grid.GetLength(1);
+        if (requiredHeight <= cap) return;
+
+        int newCap = Mathf.Max(requiredHeight, cap + cap / 2);
+        var bigger = new Cell[_currentWidth, newCap];
+        for (int x = 0; x < _currentWidth; x++)
+            for (int y = 0; y < cap; y++)
+                bigger[x, y] = _grid[x, y];
+        _grid = bigger;
+    }
+
     public void ExtendGrid(int newLevel)
     {
         int oldHeight = _currentHeight;
-        _currentHeight += GameManager.Instance.GridHeightExtensionPerLevel;
+        int newHeight = oldHeight + GameManager.Instance.GridHeightExtensionPerLevel;
+
+        // FIX dépassement : le jeu s'étend indéfiniment vers le haut, mais _grid était
+        // pré-alloué pour maxLevel=10 seulement (InitializeGrid). Passé ce cap, cette
+        // boucle écrivait hors du tableau → IndexOutOfRangeException ; pire, _currentHeight
+        // avait déjà été incrémenté, laissant la grille corrompue (hauteur annoncée >
+        // taille réelle) → tout reveal / déplacement d'ennemi (ComputeAllAdjacencies)
+        // replantait ensuite, bloquant le fog. On garantit la capacité AVANT d'écrire,
+        // et on n'avance _currentHeight qu'une fois la place assurée.
+        EnsureGridCapacity(newHeight);
+
+        _currentHeight = newHeight;
         _currentLevel = newLevel;
 
-        // Pas de recopie — on réutilise les tableaux pré-alloués
-        // Initialiser seulement les nouvelles cellules
+        // Initialiser seulement les nouvelles cellules (le tableau a désormais la place)
         for (int x = 0; x < _currentWidth; x++)
             for (int y = oldHeight; y < _currentHeight; y++)
                 _grid[x, y] = new Cell(x, y, BiomeType.Forest);
@@ -639,296 +686,6 @@ public partial class GridManager : MonoBehaviour, IGridContext, ISaveable
         );
     }
 
-<<<<<<< HEAD
-=======
-    // =========================================================================
-    // Sauvegarde du MONDE (chantier 6b)
-    // =========================================================================
-    //
-    // ─── POURQUOI L ETAT ET PAS LA GRAINE ───
-    //
-    // Voir l en-tete de SaveSystem : 73 tirages aleatoires repartis sur 9 strategies
-    // de graine, dont deux non reproductibles. On ecrit donc le contenu REEL des cases.
-    //
-    // ─── POURQUOI DES TABLEAUX PARALLELES ───
-    //
-    // Un objet JSON par case donnerait des milliers d accolades et de noms de champs
-    // repetes. Sept tableaux a plat, un par propriete, disent la meme chose en
-    // beaucoup moins de place. L ordre est toujours x d abord puis y : index = x * height + y.
-    //
-    // ─── PAS DE TEMPETE D EVENEMENTS, ET POURQUOI ───
-    //
-    // Cell.Reveal, ForceReveal et ToggleFlag ne publient RIEN : ils posent l etat.
-    // Ce sont GridManager.RevealCell et le FloodFill qui publient OnCellsRevealed.
-    // Restaurer en ecrivant l etat des cases directement ne declenche donc aucun
-    // evenement, et le gel redoute n a pas lieu d etre. On redessine ensuite en UNE
-    // fois, par MainGrid.RefreshAllCellViews et FogOfWar.RefreshAll.
-    //
-    // ─── CE QUE 6b NE FAIT PAS ENCORE ───
-    //
-    // Seule la grille de SURFACE. Grottes, interieur et arene ont leur propre grille.
-    // Les ennemis sont recrees par les vues depuis le contenu des cases, donc a
-    // PLEINE VIE : leurs points de vie en cours sont du ressort de la 6c, comme
-    // l inventaire et les objets au sol.
-
-    /// <summary>Etat de la grille de surface, tel qu il est ecrit dans le fichier.</summary>
-    [System.Serializable]
-    public class GridSave
-    {
-        public int width;
-        public int height;
-        public int level;
-
-        // Tableaux paralleles, index = x * height + y.
-        public int[] content;            // CellContent
-        public string[] enemyId;         // identifiant texte, null pour les 11 historiques
-        public int[] state;              // CellState
-        public int[] adjacent;           // AdjacentDangerCount
-        public int[] terrain;            // TerrainType
-        public int[] biome;              // BiomeType
-        public int[] flags;              // bits : 1 montagne reservee, 2 plateau, 4 eau
-    }
-
-    public string SaveId => "world.grid";
-
-    /// <summary>10 : le monde, apres le joueur et avant les entites qui vivent dessus.</summary>
-    public int RestoreOrder => 10;
-
-    public object CaptureState()
-    {
-        if (_grid == null) return null;      // rien a dire : grille pas encore generee
-
-        int w = _currentWidth, h = _currentHeight;
-        int n = w * h;
-
-        var d = new GridSave
-        {
-            width = w,
-            height = h,
-            level = _currentLevel,
-            content = new int[n],
-            enemyId = new string[n],
-            state = new int[n],
-            adjacent = new int[n],
-            terrain = new int[n],
-            biome = new int[n],
-            flags = new int[n]
-        };
-
-        for (int x = 0; x < w; x++)
-            for (int y = 0; y < h; y++)
-            {
-                var c = _grid[x, y];
-                int i = x * h + y;
-                if (c == null) continue;
-
-                d.content[i] = (int)c.Content;
-                d.enemyId[i] = c.EnemyId;
-                d.state[i] = (int)c.State;
-                d.adjacent[i] = c.AdjacentDangerCount;
-                d.terrain[i] = (int)c.Terrain;
-                d.biome[i] = (int)c.Biome;
-                d.flags[i] = (c.IsMountainReserved ? 1 : 0)
-                           | (c.IsMountainPlateau ? 2 : 0)
-                           | (c.IsCoastWater ? 4 : 0);
-            }
-
-        return d;
-    }
-
-    public void RestoreState(SaveState state)
-    {
-        if (state.IsEmpty) return;          // pas de grille dans ce fichier : ne rien casser
-
-        var d = state.As<GridSave>();
-        if (d.content == null || d.width <= 0 || d.height <= 0)
-        {
-            Debug.LogWarning("[Save] world.grid : morceau vide ou illisible, grille inchangee.");
-            return;
-        }
-
-        // La grille doit exister ET avoir la bonne largeur. Le tableau est alloue a la
-        // hauteur MAXIMALE, tous niveaux confondus, donc une hauteur sauvegardee plus
-        // petite se restaure sans probleme ; une largeur differente, non — ce serait
-        // une sauvegarde faite avec une autre configuration de depart.
-        if (_grid == null)
-        {
-            Debug.LogError("[Save] world.grid : la grille n existe pas encore. Charger " +
-                           "une partie avant que le monde soit genere n est pas encore " +
-                           "gere : il faudra enchainer generation puis restauration.");
-            return;
-        }
-        if (_grid.GetLength(0) != d.width || _grid.GetLength(1) < d.height)
-        {
-            Debug.LogError($"[Save] world.grid : taille incompatible. Sauvegarde " +
-                           $"{d.width}x{d.height}, grille {_grid.GetLength(0)}x" +
-                           $"{_grid.GetLength(1)}. Chargement du monde abandonne.");
-            return;
-        }
-
-        for (int x = 0; x < d.width; x++)
-            for (int y = 0; y < d.height; y++)
-            {
-                var c = _grid[x, y];
-                if (c == null) continue;
-                int i = x * d.height + y;
-
-                c.Content = (CellContent)d.content[i];      // AVANT EnemyId (cf. Cell.Content)
-                c.EnemyId = d.enemyId != null && i < d.enemyId.Length ? d.enemyId[i] : null;
-                c.RestoreSavedState((CellState)d.state[i]);
-                c.AdjacentDangerCount = d.adjacent != null ? d.adjacent[i] : 0;
-                if (d.terrain != null) c.Terrain = (TerrainType)d.terrain[i];
-                if (d.biome != null) c.Biome = (BiomeType)d.biome[i];
-
-                int f = d.flags != null ? d.flags[i] : 0;
-                c.IsMountainReserved = (f & 1) != 0;
-                c.IsMountainPlateau = (f & 2) != 0;
-                c.IsCoastWater = (f & 4) != 0;
-            }
-
-        _currentWidth = d.width;
-        _currentHeight = d.height;
-        _currentLevel = d.level > 0 ? d.level : 1;
-
-        // ─── Reconcilier les ennemis AVANT de redessiner ─────────────────────
-        //
-        // Voir ReconcileEnemies : on garde ceux que leur case reclame encore, on ne
-        // detruit que les autres. Fait apres l ecriture des cases, puisque c est
-        // elle qui dit qui doit rester.
-        ReconcileEnemies();
-
-        // ─── Redessiner, en UNE fois et dans cet ordre ───────────────────────
-        //
-        // Aucun evenement par case n a ete publie — c est tout l interet d ecrire
-        // l etat directement — mais ca veut dire que RIEN ne s est mis a jour tout
-        // seul. Il faut donc redessiner explicitement les quatre choses qui, en jeu
-        // normal, reagissent a une revelation :
-
-        // 1. les vues de case : contenu, chiffre, icone, ennemi
-        MainGrid.Instance?.RefreshAllCellViews();
-
-        // 2. la composition des arbres, qui se calcule PAR COLONNE et non par case.
-        //    Sans ca, la canopee garde les ouvertures de l etat d avant le chargement.
-        MainGrid.Instance?.RefreshAllTreeColumns();
-
-        // 3. le brouillard
-        FogOfWar.Instance?.RefreshAll();
-
-        // 4. les objets de monde — maisons, campements, marchands, fermes. Leur verrou
-        //    de revelation est a sens unique en jeu ; ResyncAll le relit dans les deux
-        //    sens, sinon un objet decouvert entre la sauvegarde et le chargement
-        //    restait visible sur une case redevenue cachee.
-        int resynced = WorldObject.ResyncAll();
-
-        Debug.Log($"[Save] world.grid restaure : {d.width}x{d.height}, niveau " +
-                  $"{_currentLevel}. Vues, arbres et brouillard redessines, " +
-                  $"{resynced} objet(s) de monde realigne(s).");
-    }
-
-    /// <summary>
-    /// Aligne les ennemis en scene sur les cases restaurees : on GARDE celui que sa
-    /// case reclame encore, on detruit les autres.
-    ///
-    /// ─── LE BUG QUE CECI CORRIGE ───
-    ///
-    /// La version precedente detruisait TOUS les ennemis et comptait sur les vues
-    /// pour les recreer. Ca ne marchait que pour les ennemis deja morts, et voici
-    /// pourquoi : **Destroy est DIFFERE par Unity**. L objet n est detruit qu en fin
-    /// d image, donc pendant RefreshAllCellViews, juste apres, la vue voit encore son
-    /// « _enemyInstance != null », se garde de respawner — et l ennemi disparait pour
-    /// de bon en fin d image.
-    ///
-    /// D ou l asymetrie observee : un ennemi TUE avant le chargement avait une
-    /// reference reellement nulle, donc il revenait ; un ennemi VIVANT disparaissait.
-    ///
-    /// ─── POURQUOI RECONCILIER PLUTOT QUE RECREER ───
-    ///
-    /// Un ennemi que sa case reclame encore n a aucune raison d etre detruit puis
-    /// recree : le garder evite le probleme de la destruction differee, epargne un
-    /// cycle de destruction/instanciation par ennemi, et conserve naturellement tout
-    /// ce qu Initialize ne saurait pas remettre.
-    ///
-    /// On ne detruit donc que ceux dont la case ne veut plus : case redevenue cachee,
-    /// videe, ou qui porte maintenant un autre ennemi.
-    ///
-    /// ─── CE QUE LA 6e AVAIT MANQUE, ET QUE LA 6f CORRIGE ───
-    ///
-    /// Reconcilier ne suffisait pas : les ennemis vivants disparaissaient encore, et
-    /// leur case restait infranchissable. Deux causes, toutes deux hors d ici.
-    ///
-    /// 1. L identite ne se comparait pas. « Pas d identifiant » s ecrivait de deux
-    ///    facons — null cote ennemi (la conversion implicite depuis CellContent), ""
-    ///    cote case (SpawnEntry.enemyId, un champ texte d inspecteur n est jamais
-    ///    null). Or "" == null est faux : AUCUN ennemi issu d une table de spawn
-    ///    n etait reconnu, donc tous etaient retires. Corrige a la source, dans le
-    ///    setter de Cell.EnemyId et le constructeur d EnemyRef.
-    ///
-    /// 2. Un ennemi retire bloquait sa propre case. Les vues refusent de creer un
-    ///    doublon en balayant EnemyInstance.All — ou l ennemi detruit figurait
-    ///    encore, Destroy etant differe. D ou EnemyInstance.DespawnNow, qui quitte
-    ///    la liste immediatement, et la garde auto-reparante des vues.
-    ///
-    /// Du coup la limite que cette methode s accordait en 6e — une case qui change
-    /// de type d ennemi n aurait son nouvel occupant qu au rafraichissement suivant
-    /// — n existe plus : la vue peut recreer dans la meme image.
-    /// </summary>
-    private void ReconcileEnemies()
-    {
-        var all = EnemyInstance.All;
-        if (all == null || all.Count == 0) return;
-
-        // Copie : OnDestroy retire de la liste statique pendant qu on la parcourt.
-        var snapshot = all.ToArray();
-        int kept = 0, removed = 0;
-
-        for (int i = 0; i < snapshot.Length; i++)
-        {
-            var ei = snapshot[i];
-            if (ei == null) continue;
-
-            int x = ei.GridX, y = ei.GridY;
-            Cell c = IsInBounds(x, y) ? _grid[x, y] : null;
-
-            // La case le reclame-t-elle toujours ? Il faut qu elle porte un ennemi,
-            // qu elle soit revelee — un ennemi sur une case cachee n a rien a faire
-            // la — et que ce soit LE MEME ennemi, type et identifiant compris.
-            bool stillWanted = c != null
-                            && c.IsEnemy
-                            && c.IsRevealed
-                            && c.Content == ei.EnemyType
-                            && SameEnemyId(c.EnemyId, ei.EnemyId);
-
-            if (stillWanted) { kept++; continue; }
-
-            // 6f : DespawnNow et non Destroy. Destroy est differe a la fin de
-            // l image, donc l ennemi retire restait dans EnemyInstance.All pendant
-            // le rafraichissement des vues qui suit — et la garde anti-doublon des
-            // vues refusait de recreer quoi que ce soit sur sa case.
-            ei.DespawnNow();
-            removed++;
-        }
-
-        if (removed > 0 || kept > 0)
-            Debug.Log($"[Save] Ennemis reconcilies : {kept} conserve(s), {removed} retire(s).");
-    }
-
-    /// <summary>
-    /// Deux identifiants d ennemi designent-ils le meme ? « Aucun identifiant »
-    /// s ecrit null, et c est garanti par le setter de Cell.EnemyId et par le
-    /// constructeur d EnemyRef depuis la 6f.
-    ///
-    /// Cette comparaison reste tolerante quand meme, parce que les identifiants
-    /// viennent aussi d assets : un champ texte d inspecteur Unity vaut "" et non
-    /// null, et c est precisement cette difference qui a fait disparaitre tous les
-    /// ennemis vivants au chargement. Une comparaison « == » nue ici serait un
-    /// piege a reposer.
-    /// </summary>
-    private static bool SameEnemyId(string a, string b)
-        => string.IsNullOrWhiteSpace(a)
-            ? string.IsNullOrWhiteSpace(b)
-            : a == b;
-
->>>>>>> parent of 0273438 (tier 2 terminé plus peaufinage game over, save auto en cours)
 }
 
 // ReadOnlyAttribute défini dans Core/ReadOnlyAttribute.cs

@@ -72,6 +72,8 @@ public class EquipSlotUI : MonoBehaviour,
     public void OnPointerClick(PointerEventData eventData)
     {
         if (HeroState.HeroIsDead) return;   // 6k1c : un mort ne reagit a rien
+        // 6m-2 : endormi (sac/lit) → pas de (dé)séquipement d'arme avant le réveil.
+        if (RestController.Instance != null && RestController.Instance.IsResting) return;
         if (eventData.button != PointerEventData.InputButton.Left) return;
         var equipped = Equipment.Instance?.GetEquipped(_slot);
         if (equipped != null) Equipment.Instance.Unequip(_slot);

@@ -51,7 +51,12 @@ public class StaminaManager : MonoBehaviour
 
     public int Current => _current;
     public int Max => _maxStamina;
-    public bool IsExhausted => _current <= 0;
+
+    // Cheat dev : endurance illimitee (GameModeConfig). Point unique de verite.
+    private static bool Unlimited =>
+        GameModeConfig.Instance != null && GameModeConfig.Instance.CheatUnlimitedStamina;
+
+    public bool IsExhausted => !Unlimited && _current <= 0;
 
     /// <summary>Nombre de cases gratuites (base + bonus equipement).</summary>
     public int FreeSteps
@@ -141,6 +146,7 @@ public class StaminaManager : MonoBehaviour
     /// </summary>
     public int MaxAffordableSteps()
     {
+        if (Unlimited) return int.MaxValue / 4; // cheat : jamais de trajet tronque
         int freeRemaining = Mathf.Max(0, FreeSteps - _stepsThisTurn);
         return freeRemaining + _current; // gratuit + payant
     }
@@ -193,13 +199,14 @@ public class StaminaManager : MonoBehaviour
     public bool ConsumeAttack()
     {
         if (IsSafeZone) return true;   // zone sûre : gratuit (voir IsSafeZone)
+        if (Unlimited) return true;    // cheat : attaque jamais bloquee par la fatigue
         if (_current < 1) return false;
         Spend(1);
         return true;
     }
 
     /// <summary>Verifie si le heros peut attaquer (1 pt minimum).</summary>
-    public bool CanAttack() => _current >= 1;
+    public bool CanAttack() => Unlimited || _current >= 1;
 
     /// <summary>
     /// 6m-2 : regeneration pendant le repos (sac de couchage, lit). Publique car
@@ -215,6 +222,7 @@ public class StaminaManager : MonoBehaviour
 
     private void Spend(int amount)
     {
+        if (Unlimited) return;         // cheat : aucune consommation d'endurance
         if (amount <= 0) return;
         _current = Mathf.Max(0, _current - amount);
         Publish();
@@ -239,6 +247,13 @@ public class StaminaManager : MonoBehaviour
 
     private void Update()
     {
+        // Cheat : maintenir l'endurance au maximum en permanence.
+        if (Unlimited)
+        {
+            if (_current != _maxStamina) { _current = _maxStamina; Publish(); }
+            return;
+        }
+
         // Regen graduelle uniquement en mode libre (Inactive)
         if (TurnManager.Instance != null
             && TurnManager.Instance.State != TurnState.Inactive) return;

@@ -136,6 +136,36 @@ public class SaveSystem : MonoBehaviour
     /// <summary>Un fichier existe-t-il pour cet emplacement ?</summary>
     public static bool HasSave(int slot) => File.Exists(PathFor(slot));
 
+    /// <summary>
+    /// Lit UNIQUEMENT le type de save sans rien restaurer : renvoie le firstClickDone
+    /// du monde (world.grid). false = autosave initiale (avant le premier clic),
+    /// true = save repos / manuelle. Renvoie `defaut` si le fichier ou le champ manque.
+    /// Sert au « Continuer » pour choisir entre nouvelle partie (autosave) et
+    /// restauration exacte (repos), sans lancer tout le pipeline de Load.
+    /// </summary>
+    public static bool PeekFirstClickDone(int slot, bool defaut = false)
+    {
+        try
+        {
+            JObject root = ReadFile(PathFor(slot));
+            if (root == null)
+            {
+                string bak = PathFor(slot) + BackupExtension;
+                if (File.Exists(bak)) root = ReadFile(bak);
+                if (root == null) return defaut;
+            }
+
+            var data = root["data"] as JObject;
+            var grid = data?["world.grid"] as JObject;
+            var fcd = grid?["firstClickDone"];
+            return fcd != null ? fcd.Value<bool>() : defaut;
+        }
+        catch
+        {
+            return defaut;
+        }
+    }
+
     // =========================================================================
     // Ecriture
     // =========================================================================
@@ -155,7 +185,7 @@ public class SaveSystem : MonoBehaviour
     /// </summary>
     public static bool CanSaveNow(out string raison) => SaveGuard.CanSaveNow(out raison);
 
-    public static bool Save(int slot = 0)
+    public static bool Save(int slot = 0, bool systemSnapshot = false)
     {
         // ─── 6i : LE GARDE-FOU ───
         //
@@ -167,7 +197,7 @@ public class SaveSystem : MonoBehaviour
         // Plutot que de restaurer ces machines — fragile, et a refaire pour chaque
         // systeme a venir — on refuse d ecrire quand l etat n est pas propre. Voir
         // SaveGuard pour le raisonnement complet.
-        if (!SaveGuard.CanSaveNow(out string refus))
+        if (!SaveGuard.CanSaveNow(out string refus, systemSnapshot))
         {
             Debug.LogWarning($"[Save] Sauvegarde refusee : {refus}");
             return false;
@@ -324,6 +354,21 @@ public class SaveSystem : MonoBehaviour
 
         Debug.Log($"[Save] Sauvegarde chargee : {restored} morceau(x) restaure(s) " +
                   $"sur {ordered.Count} systeme(s).");
+
+        // Monde recharge : signal unique, APRES toutes les restaurations, pour que les
+        // decors (ferme/moutons, montagnes/HighGrid) et les vues de case se
+        // re-synchronisent. Au chargement aucun evenement de grille ne part tout seul.
+        var gm = GridManager.Instance;
+        if (gm != null)
+        {
+            EventBus.Publish(new OnWorldReloaded
+            {
+                Width = gm.Width,
+                Height = gm.Height,
+                Level = gm.CurrentLevel
+            });
+        }
+
         return true;
     }
 

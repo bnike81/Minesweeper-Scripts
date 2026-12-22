@@ -5,8 +5,15 @@ using System.Collections.Generic;
 /// <summary>
 /// BeachGenerator — Génère les îlots plage et re-spawne les cell views.
 ///
-/// Écoute OnGridExtended, attend que tout soit prêt (montagnes + spawn),
-/// peint BiomeType.Beach, détruit les ForestCellView, crée des BeachCellView.
+/// Déclenchement :
+///   - OnGridGenerated (chunk initial, spawnAtLevel 0) : pose le TERRAIN + les
+///     vues AVANT le premier clic (comme la côte). Pas d'ennemis à ce stade :
+///     PlaceDangers n'a pas encore tourné (minesweeper premier-clic-sûr).
+///   - OnFirstClick : pose les ennemis plage sur les cases déjà peintes du chunk
+///     initial (PlaceDangers a maintenant placé les ennemis forêt → remplacés).
+///   - OnGridExtended (chunks supérieurs) : terrain + ennemis + vues ensemble,
+///     les ennemis étant déjà placés par ExtendGrid/PlaceEnemiesInRange.
+///   - OnWorldRestored (« Continuer ») : repart propre et restaure les vues plage.
 ///
 /// AUCUNE MODIFICATION de GridManager ou MainGrid nécessaire.
 /// </summary>
@@ -23,7 +30,12 @@ public class BeachGenerator : MonoBehaviour
     private System.Random _rng;
     private Vector2 _perlinOffset;
     private bool _initialized;
-    private readonly List<Vector2Int> _changedCells = new();
+
+    // Cases plage peintes au chunk initial (spawnAtLevel 0), mémorisées pour poser
+    // les ennemis plage au premier clic (PlaceDangers tourne à ce moment-là).
+    private readonly List<Vector2Int> _initialBeachCells = new();
+    private bool _initialTerrainDone;   // terrain du chunk initial posé (avant clic)
+    private bool _initialEnemiesDone;   // ennemis du chunk initial posés (au clic)
 
     private void Awake()
     {
@@ -36,6 +48,8 @@ public class BeachGenerator : MonoBehaviour
         EventBus.Subscribe<OnRunStarted>(OnRunStarted);
         EventBus.Subscribe<OnGridExtended>(OnGridExtended);
         EventBus.Subscribe<OnGridGenerated>(OnGridGenerated);
+        EventBus.Subscribe<OnFirstClick>(OnFirstClick);
+        EventBus.Subscribe<OnWorldRestored>(OnWorldRestored);
     }
 
     private void OnDisable()
@@ -43,10 +57,26 @@ public class BeachGenerator : MonoBehaviour
         EventBus.Unsubscribe<OnRunStarted>(OnRunStarted);
         EventBus.Unsubscribe<OnGridExtended>(OnGridExtended);
         EventBus.Unsubscribe<OnGridGenerated>(OnGridGenerated);
+        EventBus.Unsubscribe<OnFirstClick>(OnFirstClick);
+        EventBus.Unsubscribe<OnWorldRestored>(OnWorldRestored);
     }
 
     private void OnRunStarted(OnRunStarted _)
     {
+        _initialized = false;   // force une nouvelle graine pour la nouvelle partie
+        EnsureInitialized();
+        ResetBeachState();
+    }
+
+    /// <summary>
+    /// Init paresseuse du RNG/perlin. Appelée aussi hors OnRunStarted — au continue
+    /// (OnRunStarted ne se déclenche PAS) et en cas de course de dispatch où
+    /// OnGridGenerated précéderait OnRunStarted. Évite que la génération initiale soit
+    /// sautée faute de _initialized (la côte, elle, ne dépend pas d'OnRunStarted).
+    /// </summary>
+    private void EnsureInitialized()
+    {
+        if (_initialized) return;
         int seed = (_recipe != null && _recipe.Seed != 0)
             ? _recipe.Seed : Random.Range(1, 99999);
         _rng = new System.Random(seed);
@@ -56,27 +86,48 @@ public class BeachGenerator : MonoBehaviour
         _initialized = true;
     }
 
+    private void ResetBeachState()
+    {
+        _initialBeachCells.Clear();
+        _initialTerrainDone = false;
+        _initialEnemiesDone = false;
+    }
+
+    /// <summary>
+    /// Restauration de monde (« Continuer »). OnRunStarted ne se déclenche PAS. On
+    /// repart propre (comme CoastGenerator) ; le terrain plage se régénère par le
+    /// chemin NORMAL (OnGridGenerated pour le chunk initial, OnGridExtended au
+    /// rattrapage), et on restaure les vues des cases déjà Beach venant de la save.
+    /// </summary>
+    private void OnWorldRestored(OnWorldRestored _)
+    {
+        ResetBeachState();
+        StartCoroutine(RestoreBeachViews());
+    }
+
     // =========================================================================
     // DÉCLENCHEMENT
     // =========================================================================
 
-    /// <summary>Grille initiale générée — vérifier si un îlot est au level 0.</summary>
+    /// <summary>Grille initiale générée — poser le terrain des îlots level 0 AVANT le clic.</summary>
     private void OnGridGenerated(OnGridGenerated e)
     {
-        if (!_initialized || _recipe == null || _recipe.Islands == null) return;
+        if (_recipe == null || _recipe.Islands == null) return;
+        EnsureInitialized();
 
         bool hasIsland = false;
         foreach (var island in _recipe.Islands)
             if (island.spawnAtLevel == 0) { hasIsland = true; break; }
 
         if (hasIsland)
-            StartCoroutine(ApplyBeachDelayed(0));
+            StartCoroutine(GenerateInitialBeachTerrain());
     }
 
-    /// <summary>Chunk étendu — vérifier si un îlot couvre ce level.</summary>
+    /// <summary>Chunk étendu — vérifier si un îlot couvre ce level (terrain + ennemis).</summary>
     private void OnGridExtended(OnGridExtended e)
     {
-        if (!_initialized || _recipe == null || _recipe.Islands == null) return;
+        if (_recipe == null || _recipe.Islands == null) return;
+        EnsureInitialized();
 
         int chunkH = GameManager.Instance?.GridHeightExtensionPerLevel ?? 16;
 
@@ -95,11 +146,83 @@ public class BeachGenerator : MonoBehaviour
             StartCoroutine(ApplyBeachDelayed(e.Level));
     }
 
+    /// <summary>
+    /// Premier clic : PlaceDangers vient de placer les ennemis forêt sur le chunk
+    /// initial. On remplace maintenant ceux tombés sur les cases plage par des
+    /// ennemis plage (invisible pour le joueur : cachés sous le fog).
+    /// </summary>
+    private void OnFirstClick(OnFirstClick e)
+    {
+        if (_initialEnemiesDone) return;
+        StartCoroutine(PlaceInitialBeachEnemiesWhenReady());
+    }
+
+    private IEnumerator PlaceInitialBeachEnemiesWhenReady()
+    {
+        // Le terrain initial est peint quelques frames après OnGridGenerated ; attendre
+        // qu'il soit prêt (garde-fou temporel au cas où).
+        float t = 0f;
+        while (!_initialTerrainDone && t < 2f) { t += Time.deltaTime; yield return null; }
+
+        var gm = GridManager.Instance;
+        if (gm == null || gm.Grid == null) yield break;
+
+        if (!_initialEnemiesDone && _initialBeachCells.Count > 0)
+        {
+            ReplaceEnemiesOnBeachCells(gm, _initialBeachCells);
+            _initialEnemiesDone = true;
+        }
+    }
+
+    // =========================================================================
+    // GÉNÉRATION
+    // =========================================================================
+
+    /// <summary>Chunk initial : terrain + vues uniquement (pas d'ennemis — pas encore placés).</summary>
+    private IEnumerator GenerateInitialBeachTerrain()
+    {
+        // Attendre fin du spawn MainGrid (synchrone → instantané).
+        while (MainGrid.Instance != null && MainGrid.Instance.IsSpawning)
+            yield return null;
+
+        // Laisser la côte poser son eau (IsCoastWater) d'abord : attendre le fog comme
+        // le CoastGenerator, puis les frames pour les montagnes. GenerateIsland voit
+        // alors IsCoastWater déjà marqué et ne peint pas par-dessus (case non cliquable).
+        var fog0 = FogOfWar.Instance;
+        if (fog0 != null) while (fog0.IsBuilding) yield return null;
+
+        for (int i = 0; i < 5; i++)
+            yield return null;
+
+        var gm = GridManager.Instance;
+        if (gm == null || gm.Grid == null) { _initialTerrainDone = true; yield break; }
+
+        EnsureInitialized();
+        int chunkH = GameManager.Instance?.GridHeightExtensionPerLevel ?? 16;
+
+        var cells = new List<Vector2Int>();
+        ApplyBeachBiomes(gm.Grid, gm.Width, gm.Height, 0, chunkH, cells);
+
+        if (cells.Count > 0)
+        {
+            RespawnBeachCells(gm, cells);        // terrain + vues, PAS d'ennemis
+            _initialBeachCells.Clear();
+            _initialBeachCells.AddRange(cells);
+        }
+
+        _initialTerrainDone = true;
+    }
+
+    /// <summary>Chunk étendu : terrain + ennemis + vues (ennemis déjà placés par ExtendGrid).</summary>
     private IEnumerator ApplyBeachDelayed(int level)
     {
         // Attendre fin du spawn MainGrid
         while (MainGrid.Instance != null && MainGrid.Instance.IsSpawning)
             yield return null;
+
+        // Laisser la côte poser son eau (IsCoastWater) d'abord (cf. GenerateIsland).
+        var fog1 = FogOfWar.Instance;
+        if (fog1 != null) while (fog1.IsBuilding) yield return null;
 
         // Attendre que les montagnes soient COMPLÈTEMENT placées
         // MountainSpawner attend aussi IsSpawning puis place les montagnes
@@ -110,24 +233,53 @@ public class BeachGenerator : MonoBehaviour
         var gm = GridManager.Instance;
         if (gm == null || gm.Grid == null) yield break;
 
+        EnsureInitialized();
         int chunkH = GameManager.Instance?.GridHeightExtensionPerLevel ?? 16;
 
-        _changedCells.Clear();
-        ApplyBeachBiomes(gm.Grid, gm.Width, gm.Height, level, chunkH);
+        var cells = new List<Vector2Int>();
+        ApplyBeachBiomes(gm.Grid, gm.Width, gm.Height, level, chunkH, cells);
 
-        if (_changedCells.Count > 0)
+        if (cells.Count > 0)
         {
             // Remplacer les ennemis forêt par ennemis plage AVANT re-spawn
-            ReplaceEnemiesOnBeachCells(gm);
-            RespawnBeachCells(gm);
+            ReplaceEnemiesOnBeachCells(gm, cells);
+            RespawnBeachCells(gm, cells);
         }
     }
 
     /// <summary>
-    /// Remplace les ennemis forêt par des ennemis plage sur les cells changées.
-    /// PlaceEnemiesRandom a déjà placé des loups/ours — on les remplace par des crabes.
+    /// Continue : re-spawn des vues pour toutes les cases déjà Beach restaurées depuis
+    /// la save (save manuelle : Biome Beach présent → vues à restaurer ; autosave
+    /// initiale : cases encore Forest → OnGridGenerated les repeint normalement).
     /// </summary>
-    private void ReplaceEnemiesOnBeachCells(GridManager gm)
+    private IEnumerator RestoreBeachViews()
+    {
+        while (MainGrid.Instance != null && MainGrid.Instance.IsSpawning)
+            yield return null;
+        for (int i = 0; i < 5; i++)
+            yield return null;
+
+        var gm = GridManager.Instance;
+        if (gm == null || gm.Grid == null) yield break;
+
+        var cells = new List<Vector2Int>();
+        for (int x = 0; x < gm.Width; x++)
+            for (int y = 0; y < gm.Height; y++)
+            {
+                var c = gm.Grid[x, y];
+                if (c != null && c.Biome == BiomeType.Beach)
+                    cells.Add(new Vector2Int(x, y));
+            }
+
+        if (cells.Count > 0)
+            RespawnBeachCells(gm, cells);
+    }
+
+    /// <summary>
+    /// Remplace les ennemis forêt par des ennemis plage sur les cases fournies.
+    /// PlaceEnemiesRandom/InRange a déjà placé des loups/ours — remplacés par des crabes.
+    /// </summary>
+    private void ReplaceEnemiesOnBeachCells(GridManager gm, IList<Vector2Int> cells)
     {
         var biomeDb = _biomeDatabase ?? gm.BiomeDatabaseAsset;
         var beachTable = biomeDb?.GetEnemyTable(BiomeType.Beach);
@@ -141,7 +293,7 @@ public class BeachGenerator : MonoBehaviour
         }
 
         int replaced = 0;
-        foreach (var pos in _changedCells)
+        foreach (var pos in cells)
         {
             if (!gm.IsInBounds(pos.x, pos.y)) continue;
             var cell = gm.Grid[pos.x, pos.y];
@@ -174,7 +326,7 @@ public class BeachGenerator : MonoBehaviour
     // RE-SPAWN — remplace ForestCellView par BeachCellView
     // =========================================================================
 
-    private void RespawnBeachCells(GridManager gm)
+    private void RespawnBeachCells(GridManager gm, IList<Vector2Int> cells)
     {
         var biomeDb = _biomeDatabase ?? gm.BiomeDatabaseAsset;
         if (biomeDb == null)
@@ -196,7 +348,7 @@ public class BeachGenerator : MonoBehaviour
         int respawned = 0;
         var dirtyColumns = new HashSet<int>();
 
-        foreach (var pos in _changedCells)
+        foreach (var pos in cells)
         {
             int x = pos.x, y = pos.y;
             if (!gm.IsInBounds(x, y)) continue;
@@ -292,7 +444,7 @@ public class BeachGenerator : MonoBehaviour
     // =========================================================================
 
     private void ApplyBeachBiomes(Cell[,] grid, int width, int height,
-                                  int level, int chunkHeight)
+                                  int level, int chunkHeight, List<Vector2Int> outCells)
     {
         foreach (var island in _recipe.Islands)
         {
@@ -301,13 +453,13 @@ public class BeachGenerator : MonoBehaviour
             int chunksSpan = Mathf.CeilToInt(island.radiusY / (float)chunkHeight) + 1;
 
             if (level >= spawnLevel && level <= spawnLevel + chunksSpan)
-                GenerateIsland(grid, width, height, island, island.spawnAtLevel, chunkHeight);
+                GenerateIsland(grid, width, height, island, island.spawnAtLevel, chunkHeight, outCells);
         }
     }
 
     private void GenerateIsland(Cell[,] grid, int gridW, int gridH,
                                 BeachRecipe.BeachIsland island,
-                                int level, int chunkHeight)
+                                int level, int chunkHeight, List<Vector2Int> outCells)
     {
         int centerX;
         switch (island.anchor)
@@ -372,13 +524,14 @@ public class BeachGenerator : MonoBehaviour
                 var cell = grid[x, y];
                 if (cell == null) continue;
                 if (cell.IsMountainReserved) continue;
+                if (cell.IsCoastWater) continue;   // ne jamais peindre par-dessus l'eau de côte (sinon case Beach non cliquable)
                 if (cell.Biome == BiomeType.Beach) continue;
 
                 if (IsNearMountain(grid, gridW, gridH, x, y, island.marginFromMountain))
                     continue;
 
                 cell.Biome = BiomeType.Beach;
-                _changedCells.Add(new Vector2Int(x, y));
+                outCells.Add(new Vector2Int(x, y));
                 painted++;
             }
 

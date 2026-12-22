@@ -4,14 +4,10 @@ using System.Collections.Generic;
 /// <summary>
 /// HeroJumpNavigator — Tier 2 / PF-a. Composant extrait de HeroPathfinder.
 ///
-/// Navigation par SAUTS au-dessus du brouillard : depuis la position courante (ou un
-/// launchpad sur le bord de la zone revelee), trouve une case d'atterrissage revelee de
-/// l'autre cote du fog, en direction de la cible. C'est le chemin emprunte par
-/// HeroMover.NavigateLoop a chaque saut.
-///
-/// Il s'appuie sur HeroPathfinder (_pf) pour les predicats de grille (InBounds / IsBlocked /
-/// Heuristic). HeroPathfinder garde les facades publiques (FindJumpLanding / PendingLaunchpad)
-/// qui delguent ici — HeroMover / HeroController (via HeroPathfinder.Instance) ne changent pas.
+/// Fournit les ARETES DE SAUT de l'A* unifie (HeroPathfinder.RunAStarJumps) : pour une
+/// position donnee, les cases d'atterrissage revelees atteignables par-dessus une bande
+/// (fog / arbres), via JumpNeighbours. S'appuie sur HeroPathfinder (_pf) pour les predicats
+/// (InBounds / IsBlocked) et sur HeroJump.CanJump pour la faisabilite physique du saut.
 ///
 /// A placer sur le MEME GameObject que HeroPathfinder.
 /// </summary>
@@ -29,132 +25,6 @@ public class HeroJumpNavigator : MonoBehaviour
     {
         _pf = GetComponent<HeroPathfinder>();
         if (_pf == null) Debug.LogError("[HeroJumpNavigator] HeroPathfinder manquant sur le GO!");
-    }
-
-    /// <summary>Launchpad intermediaire trouve lors du dernier FindJumpLanding (lu en facade
-    /// par HeroPathfinder.PendingLaunchpad pour que NavigateLoop puisse y courir).</summary>
-    public Vector2Int? PendingLaunchpad { get; private set; }
-    private Vector2Int? _pendingLaunchpad { set => PendingLaunchpad = value; get => PendingLaunchpad; }
-
-    /// <summary>
-    /// Cherche une destination de saut valide depuis from vers target.
-    /// Cherche d abord directement depuis from, puis cherche un launchpad
-    /// sur le bord de la zone revelee depuis lequel sauter.
-    /// </summary>
-    public Vector2Int? FindJumpLanding(Vector2Int from, Vector2Int target,
-        IGridContext gm, Vector2Int heroPos, HashSet<Vector2Int> visited = null)
-    {
-        // 1. Cherche direct depuis from (cas heros au bord)
-        var direct = ScanJumpFromPos(from, target, gm, heroPos, visited);
-        if (direct.HasValue) return direct;
-
-        // 2. Heros loin du bord : chercher launchpad sur le bord dans
-        //    toutes les directions, puis scanner depuis ces launchpads
-        var dirs = new[]
-        {
-            Vector2Int.up, Vector2Int.down, Vector2Int.left, Vector2Int.right,
-            new Vector2Int(1,1), new Vector2Int(-1,1),
-            new Vector2Int(1,-1), new Vector2Int(-1,-1)
-        };
-
-        Vector2Int? bestLanding = null;
-        Vector2Int? bestLaunchpad = null;
-        float bestScore = float.MaxValue;
-
-        foreach (var dir in dirs)
-        {
-            // Trouver la derniere case revelee libre dans cette direction
-            // avant de tomber dans le fog ou hors grille = launchpad potentiel
-            Vector2Int? launchpad = null;
-            for (int d = 1; d <= 10; d++)
-            {
-                var c = from + dir * d;
-                if (!_pf.InBounds(c, gm)) break;
-                var cell = gm.GetCell(c.x, c.y);
-                if (cell == null) break;
-
-                if (cell.IsMountainReserved || cell.IsCoastWater) break; // mur dur
-                bool landable = cell.IsRevealed && !_pf.IsBlocked(c, gm, heroPos);
-                if (!landable) break;   // bord de la bande (fog OU arbre revele) : launchpad = derniere case marchable
-                launchpad = c;
-            }
-
-            if (!launchpad.HasValue) continue;
-
-            // Scanner depuis ce launchpad
-            var landing = ScanJumpFromPos(launchpad.Value, target, gm, heroPos, visited);
-            if (!landing.HasValue) continue;
-
-            // Scorer par distance totale (launchpad + landing vers target)
-            float score = _pf.Heuristic(launchpad.Value, from) * 0.3f
-                        + _pf.Heuristic(landing.Value, target);
-            if (score < bestScore)
-            {
-                bestScore = score;
-                bestLanding = landing;
-                bestLaunchpad = launchpad;
-            }
-        }
-
-        // Stocker le launchpad pour que NavigateLoop puisse y courir
-        _pendingLaunchpad = bestLaunchpad;
-        return bestLanding;
-    }
-
-    /// <summary>Scanne depuis pos dans toutes les directions pour trouver
-    /// une case revelee apres une zone fog.</summary>
-    private Vector2Int? ScanJumpFromPos(Vector2Int pos, Vector2Int target,
-        IGridContext gm, Vector2Int heroPos, HashSet<Vector2Int> visited = null)
-    {
-        var dirs = new[]
-        {
-            new Vector2Int(System.Math.Sign(target.x - pos.x),
-                           System.Math.Sign(target.y - pos.y)),
-            Vector2Int.up, Vector2Int.down, Vector2Int.left, Vector2Int.right,
-            new Vector2Int(1,1), new Vector2Int(-1,1),
-            new Vector2Int(1,-1), new Vector2Int(-1,-1)
-        };
-
-        Vector2Int? best = null;
-        float bestScore = float.MaxValue;
-
-        foreach (var dir in dirs)
-        {
-            bool passedBand = false;
-            for (int d = 1; d <= _scanRange; d++)
-            {
-                var c = pos + dir * d;
-                if (!_pf.InBounds(c, gm)) break;
-                var cell = gm.GetCell(c.x, c.y);
-                if (cell == null) break;
-
-                // Mur DUR : on ne saute jamais par-dessus une montagne ou la mer.
-                if (cell.IsMountainReserved || cell.IsCoastWater) break;
-
-                bool landable = cell.IsRevealed && !_pf.IsBlocked(c, gm, heroPos);
-                if (landable)
-                {
-                    // Atterrissage valide SEULEMENT apres avoir franchi une bande (fog OU
-                    // arbres reveles bloques). Avant la bande, c'est une case d'approche
-                    // marchable : on continue a scanner (le deplacement a pied s'en charge).
-                    if (passedBand)
-                    {
-                        // F3 (option B) : ignorer un atterrissage deja visite -> meilleur NON visite.
-                        if (visited == null || !visited.Contains(c))
-                        {
-                            float score = _pf.Heuristic(c, target);
-                            if (score < bestScore) { bestScore = score; best = c; }
-                        }
-                        break;
-                    }
-                    continue;
-                }
-
-                // Non marchable et non mur dur = bande franchissable (fog OU arbre revele).
-                passedBand = true;
-            }
-        }
-        return best;
     }
 
     /// <summary>J1 — aretes de SAUT pour l'A* unifie (HeroPathfinder.RunAStarJumps). Pour

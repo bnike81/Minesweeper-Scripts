@@ -51,6 +51,17 @@ public class DeathSequence : MonoBehaviour
         if (_host != null) return;
         var go = new GameObject("DeathSequence");
         _host = go.AddComponent<DeathSequence>();
+
+        // 6m-2 BUILD FIX : l hote est cree sur la scene active au demarrage (la
+        // scene d amorce / menu dans un .exe). Sans DontDestroyOnLoad, il est
+        // DETRUIT au premier changement de scene (MainMenu -> Aventure qui decharge
+        // des scenes) — et alors plus personne n ecoute OnPlayerDied : le heros
+        // meurt (phase Dead posee par HeroState, composant de scene toujours vivant)
+        // mais la sequence de mort ne joue pas (ni hurt dead, ni game over, ni
+        // rideau). En editeur on lance Play directement dans la scene de jeu, donc
+        // l hote survit — d ou le « marche en editeur, casse en build ». On le rend
+        // persistant, comme GameManager.
+        DontDestroyOnLoad(go);
     }
 
     /// <summary>

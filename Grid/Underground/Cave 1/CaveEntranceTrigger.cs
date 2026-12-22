@@ -34,7 +34,8 @@ public class CaveEntranceTrigger : MonoBehaviour
         if (IndoorManager.Instance?.IsIndoor == true) return;
 
         Debug.Log($"[CaveEntranceTrigger] CLIC ({_gridX},{_gridY}) cave={_caveIndex}");
-        CaveManager.Instance.EnterCave(_gridX, _gridY);
+        // A (portails) : marcher jusqu'a l'entree PUIS descendre (au lieu de transiter au clic).
+        HeroController.Instance?.ApproachThenEnterCave(_gridX, _gridY);
     }
 
     private void OnMouseEnter()

@@ -11,9 +11,14 @@ public class MountainBuilder
 {
     public MountainSprites Sprites => _sprites;
 
-    // Cache sprites slicés — évite Sprite.Create répété → élimine allocations GC
-    private static readonly Dictionary<(Texture2D, int, int), Sprite> _sliceCache
-        = new Dictionary<(Texture2D, int, int), Sprite>();
+    // Cache sprites slicés — évite Sprite.Create répété → élimine allocations GC.
+    // Clé = (texture, X, Y, hauteur) : le X est INDISPENSABLE. En build, tous les
+    // sprites montagne sont packés dans un même atlas (Atlas_Montagne) et partagent
+    // donc la MÊME Texture2D ; sans le X, deux sprites différents d'une même rangée
+    // entraient en collision de clé et se voyaient réutiliser la tranche de l'autre
+    // (typiquement AngleR, découpé en premier, réapparaissait partout).
+    private static readonly Dictionary<(Texture2D, int, int, int), Sprite> _sliceCache
+        = new Dictionary<(Texture2D, int, int, int), Sprite>();
 
     public static void ClearSliceCache() => _sliceCache.Clear();
 
@@ -233,16 +238,24 @@ public class MountainBuilder
 
             for (int dy = 0; dy < h; dy++)
             {
-                var key = (sprite.texture,
-                           (int)sprite.rect.y + dy * pixH,
-                           pixH);
+                // textureRect = position RÉELLE du sprite DANS sprite.texture.
+                // En build, sprite.texture est l'atlas (Atlas_Montagne) et
+                // sprite.rect garde les coords de la texture d'ORIGINE → le
+                // découpage tombait sur la mauvaise région. textureRect est correct
+                // dans les deux cas (éditeur non packé comme build packé).
+                Rect texRect = sprite.textureRect;
+
+                int sliceX = (int)texRect.x;
+                int sliceY = (int)texRect.y + dy * pixH;
+
+                var key = (sprite.texture, sliceX, sliceY, pixH);
 
                 if (!_sliceCache.TryGetValue(key, out var slice))
                 {
                     var rect = new Rect(
-                        sprite.rect.x,
-                        sprite.rect.y + dy * pixH,
-                        sprite.rect.width,
+                        texRect.x,
+                        texRect.y + dy * pixH,
+                        texRect.width,
                         pixH);
                     slice = Sprite.Create(sprite.texture, rect,
                         new Vector2(0.5f, 0.5f), sprite.pixelsPerUnit);

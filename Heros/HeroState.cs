@@ -336,11 +336,6 @@ public class HeroState : MonoBehaviour
             if (tm != null && tm.IsActive && !tm.IsHeroTurn)
             {
                 _blockTimer = 0f;
-<<<<<<< HEAD
-<<<<<<< HEAD
-<<<<<<< HEAD
-<<<<<<< HEAD
-<<<<<<< HEAD
                 _lastWatchdogPos = CurrentGridPos();
                 return;
             }
@@ -369,16 +364,6 @@ public class HeroState : MonoBehaviour
             {
                 _lastWatchdogPos = pos;
                 _blockTimer = 0f;
-=======
->>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
-=======
->>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
-=======
->>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
-=======
->>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
-=======
->>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
                 return;
             }
 
@@ -393,6 +378,17 @@ public class HeroState : MonoBehaviour
         else
         {
             _blockTimer = 0f;
+            _lastWatchdogPos = CurrentGridPos();
         }
+    }
+
+    // Position de grille courante du heros (pour la detection de progression du
+    // watchdog). Vector2Int.zero si le controleur n est pas encore pret — peu
+    // importe, on compare seulement des changements.
+    private Vector2Int _lastWatchdogPos = new Vector2Int(int.MinValue, int.MinValue);
+    private Vector2Int CurrentGridPos()
+    {
+        var hc = HeroController.Instance;
+        return hc != null ? hc.GridPosition : Vector2Int.zero;
     }
 }

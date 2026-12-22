@@ -94,6 +94,17 @@ public class HeroMelee : MonoBehaviour
             return;
         }
 
+        // 6m-2 : coup FATAL → AUCUN flinch. Si PlayerStats a déjà traité ce coup avant
+        // nous (l'ordre des handlers OnPlayerDamaged n'est pas garanti), la mort est déjà
+        // actée : seul PlayDeath (hurt dead) doit jouer. Sinon hurt PUIS hurt dead fait
+        // une saccade. (Le cas inverse — nous avant PlayerStats — est rattrapé dans
+        // PlayHitAnimation par un re-test à l'image suivante.)
+        if (HeroState.HeroIsDead || (PlayerStats.Instance != null && !PlayerStats.Instance.IsAlive))
+        {
+            Debug.Log("<color=#FF00FF>[HeroMelee]</color> OnPlayerDamaged — flinch IGNORE (coup fatal, PlayDeath seul)");
+            return;
+        }
+
         bool fromRight = FindAttackerDirection();
         Debug.Log("<color=#FF00FF>[HeroMelee]</color> OnPlayerDamaged — flinch (dmg=" + evt.Damage + ")");
 
@@ -126,6 +137,21 @@ public class HeroMelee : MonoBehaviour
 
     private IEnumerator PlayHitAnimation(bool attackFromRight)
     {
+        // 6m-2 : l'ordre des handlers OnPlayerDamaged n'est pas garanti. Si c'est NOUS
+        // qui sommes passés avant PlayerStats, la mort n'était pas encore actée quand le
+        // flinch a démarré. On laisse donc passer UNE image — dégâts et mort sont résolus
+        // de façon synchrone dans l'image du coup (OnPlayerDamaged → PlayerStats →
+        // OnPlayerDied → PlayDeath pose la frame de mort et la phase Dead). À la reprise,
+        // si le héros est mort, on abandonne le flinch SANS toucher au sprite : hurt dead
+        // reste seul affiché, pas de saccade. Ce yield initial ne pose encore aucune frame,
+        // donc rien de visible ne clignote pour un coup non fatal (délai d'une image, imperceptible).
+        yield return null;
+        if (HeroState.HeroIsDead || (PlayerStats.Instance != null && !PlayerStats.Instance.IsAlive))
+        {
+            _activeHitCoroutine = null;
+            yield break;
+        }
+
         var hs = HeroState.Instance;
         bool smOwned = false;
         if (hs != null && hs.SM != null)
