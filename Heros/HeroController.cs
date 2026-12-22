@@ -563,6 +563,12 @@ public class HeroController : MonoBehaviour, ISaveable
         // (OnFirstClick le repositionne et rallume le sprite).
         if (!d.hasAppeared)
         {
+            // 6m-6 : la save dit « pas encore apparu » (ex. autosave initiale prise avant
+            // le premier clic). On force donc l'etat vivant a NON APPARU — sinon un
+            // _hasAppeared herite (scene Hero persistante, partie precedente) resterait
+            // vrai, OnFirstClick ferait son early-return, et le premier clic ne ferait ni
+            // apparaitre ni cocher le sprite. C'est la save, et elle seule, qui decide.
+            if (_state != null) _state.HasAppeared = false;
             if (_sr != null) _sr.enabled = false;
             return;
         }

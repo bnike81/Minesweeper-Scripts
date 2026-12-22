@@ -14,9 +14,11 @@ using UnityEngine.EventSystems;
 ///   attaques ennemies via EnemyTurnSequence → TakeTurn.
 ///   Cela elimine les doubles attaques et les blocages de mouvement.
 /// </summary>
-public class EnemyInstance : MonoBehaviour,
-    IPointerClickHandler, IPointerEnterHandler, IPointerExitHandler
+public class EnemyInstance : MonoBehaviour
 {
+    // R4b : les gestionnaires de pointeur (clic/survol) sont portés par le composant
+    // dédié EnemyClickAndHover (sur le même GameObject). EnemyInstance n'implémente
+    // donc plus IPointer*Handler — sinon Unity appellerait les deux.
     // Registre statique — remplace FindObjectsOfType<EnemyInstance>()
     public static readonly System.Collections.Generic.List<EnemyInstance> All
         = new System.Collections.Generic.List<EnemyInstance>();
@@ -33,6 +35,24 @@ public class EnemyInstance : MonoBehaviour,
         _hoverUI = GetComponent<EnemyHoverUI>();
         if (_hoverUI == null) _hoverUI = gameObject.AddComponent<EnemyHoverUI>();
         _hoverUI.Init(this);
+
+        // R4a : la visibilité de couche est un composant dédié (EnemyVisibility),
+        // auto-ajouté sur le même GameObject comme la barre de vie / le survol.
+        _visibility = GetComponent<EnemyVisibility>();
+        if (_visibility == null) _visibility = gameObject.AddComponent<EnemyVisibility>();
+        _visibility.Init(this);
+
+        // R4b : le clic joueur + le survol sont un composant dédié (EnemyClickAndHover),
+        // auto-ajouté de même. Il implémente IPointer*Handler à la place du cœur.
+        _clickHover = GetComponent<EnemyClickAndHover>();
+        if (_clickHover == null) _clickHover = gameObject.AddComponent<EnemyClickAndHover>();
+        _clickHover.Init(this);
+
+        // R4c : les PV, le combat et la mort sont un composant dédié (EnemyHealth),
+        // auto-ajouté de même. Le cœur ne garde que des façades qui lui délèguent.
+        _health = GetComponent<EnemyHealth>();
+        if (_health == null) _health = gameObject.AddComponent<EnemyHealth>();
+        _health.Init(this);
 
         // v13 Jour 11 : init FSM
         _sm = new EnemyStateMachine(gameObject.name);
@@ -106,134 +126,6 @@ public class EnemyInstance : MonoBehaviour,
         if (gameObject != null) Destroy(gameObject);
     }
 
-    // =========================================================================
-    // Visible seulement sur sa propre couche (chantier ⑥ 6h1, correctif)
-    // =========================================================================
-    //
-    // ─── LE PROBLEME ───
-    //
-    // Un ennemi de SURFACE est apparu dans une grotte : visible, mobile, attaquable,
-    // et sur une case ou le heros pouvait marcher. Ce dernier point est la preuve
-    // qu il n avait aucune case : UndergroundGrid.IsBlocked bloque toute case qui
-    // porte un ennemi, donc une case franchissable signifie qu aucune donnee de
-    // grotte ne le reclamait. C etait un objet orphelin.
-    //
-    // ─── POURQUOI IL POUVAIT EXISTER ───
-    //
-    // Deux faits se combinent :
-    //
-    //   • Tous les ennemis naissent A LA RACINE de la scene — Instantiate(prefab,
-    //     null) dans les vues de surface, sans parent dans la vue de grotte. Aucun
-    //     n est donc masque par la desactivation d une racine de zone.
-    //
-    //   • SceneLoader masque les ennemis d UNE SEULE passe, au moment de la
-    //     transition (HideType<EnemyInstance>). C est un instantane : tout ennemi
-    //     cree APRES y echappe, pour toujours.
-    //
-    // Un ennemi de surface cree pendant la visite d une grotte n est donc jamais
-    // masque — et comme la scene active est alors celle du sous-sol, il y nait et
-    // s y affiche.
-    //
-    // ─── POURQUOI ON NE CORRIGE PAS LE DECLENCHEUR ───
-    //
-    // Parce qu il y en aura d autres. Le defaut n est pas qu un chemin precis ait
-    // rafraichi une vue de surface au mauvais moment : c est que la visibilite d un
-    // ennemi dependait d un instantane pris par quelqu un d autre, a un instant
-    // donne. Un ennemi sait sur quelle couche il vit depuis la 6h1 ; il peut donc
-    // repondre lui-meme, et a tout moment, de sa propre visibilite.
-    //
-    // ─── L ARENE ET LE PLATEAU NE SONT PAS GERES ICI ───
-    //
-    // Leur couche ne correspond a aucune ZoneScene : l arene se superpose a la
-    // surface. On ne touche donc jamais a leurs ennemis — ils gardent exactement le
-    // comportement qu ils ont aujourd hui.
-
-    private static bool _zoneHookInstalled;
-
-    /// <summary>
-    /// Un SEUL abonnement, statique, pour tous les ennemis. Il ne peut pas vivre
-    /// dans OnEnable/OnDisable : un ennemi qui se desactive lui-meme s y
-    /// desabonnerait, et plus rien ne pourrait le faire revenir.
-    /// </summary>
-    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-    private static void InstallZoneHook()
-    {
-        if (_zoneHookInstalled) return;
-        _zoneHookInstalled = true;
-        EventBus.Subscribe<OnZoneTransitionComplete>(_ =>
-        {
-            RefreshLayerVisibilityAll();
-
-            // 6h3 correctif : un changement de zone fait aussi changer le monde sous
-            // un curseur qui n a pas bouge. Sans ca, le rayon de perception d un
-            // ennemi survole au moment du depart restait affiche dans la zone
-            // suivante — ou l ennemi n est meme plus la.
-            ResetAllHoverVisuals();
-        });
-    }
-
-    /// <summary>Couche de la zone actuellement AFFICHEE.</summary>
-    private static GridLayer DisplayedLayer()
-    {
-        var sl = SceneLoader.Instance;
-        if (sl == null) return GridLayer.Surface;
-
-        switch (sl.CurrentZone)
-        {
-            case SceneLoader.ZoneScene.Underground: return GridLayer.Underground;
-            case SceneLoader.ZoneScene.Indoor: return GridLayer.Indoor;
-            default: return GridLayer.Surface;
-        }
-    }
-
-    /// <summary>
-    /// Remet chaque ennemi dans l etat que sa couche impose. Appele a la fin de
-    /// chaque transition de zone — donc APRES que SceneLoader a restaure ses objets
-    /// masques, puisqu il publie l evenement en dernier. C est volontaire : cette
-    /// passe a le dernier mot.
-    /// </summary>
-    public static void RefreshLayerVisibilityAll()
-    {
-        for (int i = 0; i < All.Count; i++)
-        {
-            var e = All[i];
-            if (e == null) continue;
-            e.ApplyLayerVisibility();
-        }
-    }
-
-    private static readonly HashSet<string> _strayWarned = new HashSet<string>();
-
-    private void ApplyLayerVisibility()
-    {
-        if (_isDespawned || _isDead) return;
-
-        // Couches sans ZoneScene correspondante : on n y touche pas.
-        if (_layer != GridLayer.Surface &&
-            _layer != GridLayer.Indoor &&
-            _layer != GridLayer.Underground) return;
-
-        var shown = DisplayedLayer();
-        bool show = _layer == shown;
-
-        if (gameObject == null || gameObject.activeSelf == show) return;
-
-        if (!show)
-        {
-            // Un ennemi qu on masque ALORS QU IL VIENT DE NAITRE est l anomalie
-            // elle-meme : on la nomme, une fois par couple couche/type, pour que le
-            // chemin fautif soit identifiable s il se reproduit.
-            string key = _layer + ":" + _enemyType;
-            if (_strayWarned.Add(key))
-                Debug.LogWarning(
-                    $"[EnemyInstance] {Enemy} est sur la couche {_layer} alors que la zone " +
-                    $"affichee est {shown} — masque. S il vient d apparaitre en pleine " +
-                    $"visite d une autre zone, c est qu une vue de {_layer} s est " +
-                    $"rafraichie au mauvais moment. (Message unique pour ce type.)");
-        }
-
-        gameObject.SetActive(show);
-    }
 
     // =========================================================================
     // Une case, un ennemi (chantier ⑥ 6g2)
@@ -260,7 +152,7 @@ public class EnemyInstance : MonoBehaviour,
         {
             var e = All[i];
             if (e == null || e == except) continue;
-            if (e._isDead || e._isDespawned) continue;
+            if (e.IsDead || e._isDespawned) continue;
             if (e._layer != layer) continue;        // 6h1 : voir ci-dessous
             if (e._gridX == x && e._gridY == y) return e;
         }
@@ -332,6 +224,9 @@ public class EnemyInstance : MonoBehaviour,
 
     [Header("=== Feedback visuel ===")]
     [SerializeField, Range(0.1f, 2f)] private float _attackDelay = 0.5f;
+    // R4c : la valeur reste un champ sérialisé du cœur (réglée par prefab dans
+    // l'Inspector) ; EnemyHealth la lit via cette façade.
+    public float AttackDelay => _attackDelay;
 
 
     // =========================================================================
@@ -346,15 +241,11 @@ public class EnemyInstance : MonoBehaviour,
     /// </summary>
     private string _enemyId;
     private int _gridX, _gridY;
-    // HP en DEMI-CŒURS (1 cœur = 2 demis), comme le héros. Permet aux flèches/javelots
-    // (et au futur) d infliger 0.5. Le mêlée convertit ses cœurs en demis (×2).
-    private int _maxHalves, _currentHalves;
+    // R4c : les PV (en demi-cœurs) et les drapeaux de vie/combat
+    // (_isDead/_isAnimating/_isAttacking) vivent dans EnemyHealth.
     private Vector3 _originalPos;
     private Color _originalColor = Color.white;
     private SpriteRenderer _sr;
-    private bool _isDead = false;
-    private bool _isAnimating = false;
-    private bool _isAttacking = false;
     private bool _wolfFacingRight = true;
 
     // v13 Jour 11 : machine d etat
@@ -363,7 +254,10 @@ public class EnemyInstance : MonoBehaviour,
     public EnemyPhase CurrentPhase => _sm != null ? _sm.CurrentPhase : EnemyPhase.NotSpawned;
 
     // Proprietes publiques
-    public bool IsDead => _isDead;
+    // R4c : l etat de vie/combat vit dans EnemyHealth. Façade defensive : avant Awake
+    // (_health non encore lie), on repond « vivant » — valeur sûre pour le filtre
+    // statique All/AliveAt qui lit IsDead.
+    public bool IsDead => _health != null && _health.IsDead;
 
     // ─── Points de vie, pour la sauvegarde (chantier 6d) ─────────────────────
     //
@@ -372,10 +266,10 @@ public class EnemyInstance : MonoBehaviour,
     // comme Cell.RestoreSavedState.
 
     /// <summary>Points de vie actuels, en DEMI-coeurs.</summary>
-    public int CurrentHalves => _currentHalves;
+    public int CurrentHalves => _health.CurrentHalves;
 
     /// <summary>Points de vie maximum, en DEMI-coeurs.</summary>
-    public int MaxHalves => _maxHalves;
+    public int MaxHalves => _health.MaxHalves;
 
     /// <summary>
     /// Repose les points de vie tels qu ils ont ete sauvegardes. RESERVE A LA
@@ -393,14 +287,9 @@ public class EnemyInstance : MonoBehaviour,
     /// vie, un etat que rien dans le jeu ne sait resoudre. Un ennemi mort n est pas
     /// sauvegarde du tout — sa case est vide.
     /// </summary>
-    public void RestoreSavedHealth(int halves)
-    {
-        if (_maxHalves <= 0) return;                  // pas encore initialise
-        _currentHalves = Mathf.Clamp(halves, 1, _maxHalves);
-        _healthBar.Refresh(_currentHalves, _maxHalves);
-    }
-    public bool IsAnimating { get => _isAnimating; set => _isAnimating = value; }
-    public bool IsAttacking => _isAttacking;
+    public void RestoreSavedHealth(int halves) => _health.RestoreSavedHealth(halves);
+    public bool IsAnimating { get => _health.IsAnimating; set => _health.IsAnimating = value; }
+    public bool IsAttacking => _health.IsAttacking;
     public CellContent EnemyType => _enemyType;
 
     /// <summary>Identifiant texte, ou null. Voir EnemyRef.</summary>
@@ -431,7 +320,7 @@ public class EnemyInstance : MonoBehaviour,
     {
         return _sm != null && _sm.TryTransitionTo(phase, reason);
     }
-    public int GetDamage() => GetAttackDamage();
+    public int GetDamage() => _health.GetDamage();
 
     /// <summary>
     /// Met a jour la position grille de l ennemi (appele par EnemyBehaviour.MoveTowardHero).
@@ -542,20 +431,44 @@ public class EnemyInstance : MonoBehaviour,
     }
 
     /// <summary>Degat de piege (DEMI-COEURS), sans sequence d'attaque joueur : shake + degats.</summary>
-    public void ReceiveTrapDamage(int halfHearts)
-    {
-        if (_isDead) return;
-        StartCoroutine(HitShake());
-        TakeDamage(Mathf.Max(0, halfHearts));
-    }
+    public void ReceiveTrapDamage(int halfHearts) => _health.ReceiveTrapDamage(halfHearts);
 
     // Barre de vie — composant dédié (extrait en Tier 2). EnemyInstance ne garde que
-    // la référence et lui délègue l'affichage ; les PV restent ici (son identité = stats).
+    // la référence ; le survol (R4b) et la santé (R4c) la pilotent.
     private EnemyHealthBar _healthBar;
 
     // Visuel de survol (teinte, label, perception) — composant dédié (Tier 2 étape 2).
     private EnemyHoverUI _hoverUI;
     public EnemyHoverUI HoverUI => _hoverUI;
+
+    // Visibilité de couche — composant dédié (R4a). Exposé pour que
+    // EnemyVisibility.RefreshLayerVisibilityAll puisse le piloter sur chaque ennemi.
+    private EnemyVisibility _visibility;
+    public EnemyVisibility Visibility => _visibility;
+
+    // Clic + survol — composant dédié (R4b). Exposé pour que
+    // EnemyClickAndHover.ResetAllHoverVisuals puisse le piloter sur chaque ennemi.
+    private EnemyClickAndHover _clickHover;
+    public EnemyClickAndHover ClickHover => _clickHover;
+
+    // Santé / dégâts / combat / mort — composant dédié (R4c). Exposé pour le survol
+    // et pour tout code ayant besoin de l etat de vie via les façades du cœur.
+    private EnemyHealth _health;
+    public EnemyHealth Health => _health;
+
+    // Accès à la barre de vie, partagée entre le survol (R4b) et la santé (R4c).
+    public EnemyHealthBar HealthBar => _healthBar;
+
+    // =========================================================================
+    // Hover — façade conservée
+    // =========================================================================
+
+    /// <summary>
+    /// Façade historique : des appelants externes (SaveGuard au chargement) et le hook
+    /// de zone (EnemyVisibility) appellent EnemyInstance.ResetAllHoverVisuals. La logique
+    /// vit maintenant dans EnemyClickAndHover (R4b) ; on y délègue sans rien changer.
+    /// </summary>
+    public static int ResetAllHoverVisuals() => EnemyClickAndHover.ResetAllHoverVisuals();
 
     // =========================================================================
     // Init
@@ -612,8 +525,9 @@ public class EnemyInstance : MonoBehaviour,
             }
         }
 
-        _maxHalves = EnemyStats.MaxHPHearts(enemyRef) * 2;   // coeurs -> demis
-        _currentHalves = _maxHalves;
+        // R4c : PV initialisés par le composant santé (max = cœurs×2, courant = max,
+        // et barre de vie configurée).
+        _health.Setup(enemyRef);
         _originalPos = transform.position;
 
         _sr = GetComponent<SpriteRenderer>()
@@ -628,7 +542,6 @@ public class EnemyInstance : MonoBehaviour,
         // jamais aveugle.
         SmokeEffect.Refresh(this);
 
-        _healthBar.Setup(_maxHalves);
         _hoverUI.CreateLabel();
         _hoverUI.HideLabel();
 
@@ -645,7 +558,7 @@ public class EnemyInstance : MonoBehaviour,
         else
         {
             // Fallback sans EnemyBehaviour
-            StartCoroutine(FallbackAttackDelay());
+            _health.BeginFallbackAttackDelay();
         }
         // v13 Jour 11 : passage NotSpawned → Idle apres init
         if (_sm != null) _sm.TryTransitionTo(EnemyPhase.Idle, "EnemyInstance.Setup");
@@ -657,432 +570,35 @@ public class EnemyInstance : MonoBehaviour,
         //
         // Placee en dernier a dessein : tout le reste de l objet est en place quand
         // il se desactive, donc rien n est a moitie construit s il revient.
-        ApplyLayerVisibility();
-    }
-
-    private IEnumerator FallbackAttackDelay()
-    {
-        yield return WaitCache.Get(_attackDelay);
-        if (!_isDead) EnemyAttack();
+        _visibility.ApplyLayerVisibility();
     }
 
     // =========================================================================
-    // Clic joueur → attaque
-    // =========================================================================
-
-    public void OnPointerClick(PointerEventData eventData)
-    {
-        if (_isDead) return;
-
-        // 6k1c : _isDead ci-dessus, c est la mort de l ENNEMI. Celle du HEROS
-        // n etait testee nulle part ici — d ou, sur un cadavre : « Trop loin ! »
-        // a plus de deux cases, et un IsUILocked pose pour rien a une case.
-        if (HeroState.HeroIsDead) return;   // 6k1c : un mort ne reagit a rien
-
-        if (eventData.button != PointerEventData.InputButton.Left) return;
-        if (_isAttacking) return;
-
-        // ── FIX v6 : empecher le clic pendant le tour ennemi ──
-        var tm = TurnManager.Instance;
-        if (tm != null && tm.IsActive && !tm.IsHeroTurn)
-        {
-            Debug.Log("<color=#00AAFF>[EnemyInstance]</color> Clic BLOQUE — pas le tour du heros");
-            return;
-        }
-
-        var heroState = HeroState.Instance;
-        var hero = HeroController.Instance;
-        if (hero == null) return;
-
-        // Calcul distance Chebyshev via la grille active (offset-aware)
-        var grid = ActiveGrid.Current;
-        Vector2Int heroGrid;
-        if (grid != null)
-            heroGrid = grid.WorldToGrid(hero.transform.position);
-        else
-        {
-            float cs = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
-            heroGrid = new Vector2Int(
-                Mathf.RoundToInt(hero.transform.position.x / cs),
-                Mathf.RoundToInt(hero.transform.position.y / cs));
-        }
-        int dist = Mathf.Max(
-            Mathf.Abs(heroGrid.x - _gridX),
-            Mathf.Abs(heroGrid.y - _gridY));
-
-        Debug.Log($"<color=#FF8800>[EI.OnPointerClick]</color> " +
-                  $"hero=({heroGrid.x},{heroGrid.y}) enemy=({_gridX},{_gridY}) " +
-                  $"dist={dist} state={tm?.State}");
-
-        // ─── dist 1 : attaque directe ───
-        if (dist == 1)
-        {
-            Debug.Log("<color=#FF8800>[EI.OnPointerClick]</color> → RequestAttack direct (dist=1)");
-            var combat = HeroCombat.Instance;
-            if (combat != null && !combat.IsAnimating)
-            {
-                if (heroState != null) heroState.IsUILocked = true;
-                combat.RequestAttack(this);
-            }
-            return;
-        }
-
-        // ─── dist 2 : deplacement + attaque ───
-        if (dist == 2)
-        {
-            Debug.Log("<color=#FF8800>[EI.OnPointerClick]</color> → MoveToAndAttack (dist=2)");
-            // Le pathfinder va chercher la case adjacente a l ennemi la plus proche,
-            // deplacer le hero, puis attaquer.
-            hero.MoveToAndAttack(this);
-            return;
-        }
-
-        // ─── dist > 2 : trop loin ───
-        Debug.Log("<color=#FF8800>[EI.OnPointerClick]</color> → Trop loin (dist>2)");
-        EventBus.Publish(new OnNotification
-        {
-            Message = "Trop loin !",
-            Type = NotificationType.Warning
-        });
-    }
-
-    // =========================================================================
-    // Recoit une attaque du joueur
+    // Façades santé / combat (R4c) — l implementation vit dans EnemyHealth.
+    // Conservées car appelées depuis l exterieur (HeroCombat, tir a distance,
+    // pieges, TurnManager, SaveSystem). Zero recablage pour les appelants.
     // =========================================================================
 
     /// <summary>Attaque du héros en CŒURS entiers (mêlée). Convertie en demi-cœurs.</summary>
-    public void ReceiveAttack(int hearts)
-    {
-        if (_isDead) return;
-        StartCoroutine(PlayerAttackSequence(Mathf.Max(0, hearts) * 2));
-    }
+    public void ReceiveAttack(int hearts) => _health.ReceiveAttack(hearts);
 
-    /// <summary>Attaque du héros en DEMI-CŒURS (flèche/javelot, peut valoir 0.5 = 1 demi).</summary>
-    public void ReceiveAttackHalfHearts(int halfHearts)
-    {
-        if (_isDead) return;
-        StartCoroutine(PlayerAttackSequence(Mathf.Max(0, halfHearts)));
-    }
+    /// <summary>Attaque du héros en DEMI-CŒURS (flèche/javelot).</summary>
+    public void ReceiveAttackHalfHearts(int halfHearts) => _health.ReceiveAttackHalfHearts(halfHearts);
 
-    /// <summary>Tir à distance du héros. Si le héros est HORS de la perception de cet ennemi,
-    /// on pose un marqueur d ENQUÊTE (tour « ! » + fuir/enquêter) ; sinon comportement normal.
-    /// shotOrigin = case d où vient le tir (position du héros).</summary>
+    /// <summary>Tir à distance du héros (gère l enquête hors perception).</summary>
     public void ReceiveRangedAttack(int halfHearts, Vector2Int shotOrigin)
+        => _health.ReceiveRangedAttack(halfHearts, shotOrigin);
+
+    /// <summary>Déclenche l attaque de cet ennemi sur le héros (appelé par TurnManager).</summary>
+    public void EnemyAttackDamage() => _health.EnemyAttackDamage();
+
+    // -------------------------------------------------------------------------
+    // Service pour EnemyHealth.Die : nettoyer le piège éventuel au moment de la mort.
+    // Le bloc piège reste au cœur (hors périmètre R4c) ; seul ce point d entrée est
+    // exposé pour que la santé n ait pas à connaître le détail du piège.
+    // -------------------------------------------------------------------------
+    public void ClearActiveTrapOnDeath()
     {
-        if (_isDead) return;
-
-        var beh = GetComponent<EnemyBehaviour>();
-        var hero = HeroController.Instance;
-        if (beh != null && hero != null)
-        {
-            var data = EnemyStats.DataOf(Enemy);   // 4d : resolution identifiant d abord
-            int perc = data != null ? data.perceptionRadius : 3;
-            var behType = data != null ? data.behavior : EnemyBehaviorType.Melee;
-            int dx = hero.GridPosition.x - GridX;
-            int dy = hero.GridPosition.y - GridY;
-            if (!EnemyBehaviour.InPerception(behType, dx, dy, perc))
-                beh.MarkInvestigation(shotOrigin);
-        }
-
-        StartCoroutine(PlayerAttackSequence(Mathf.Max(0, halfHearts)));
-    }
-
-    /// Sequence de degats quand le heros attaque cet ennemi.
-    /// v5  : pas de contre-attaque legacy quand TurnManager actif.
-    /// v11 : HitShake + HitFlash en parallele, MAIS yieldees (attendre la fin).
-    ///       Feedback visuel garanti pour TOUS les ennemis (crabe, ours, etc.)
-
-    private IEnumerator PlayerAttackSequence(int dmgHalves)
-    {
-        _isAnimating = true;
-        _isAttacking = true;
-
-        UpdateFacing();
-
-        // Orienter le heros vers l ennemi
-        var hero = HeroController.Instance;
-        if (hero != null)
-        {
-            bool enemyOnRight = transform.position.x > hero.transform.position.x;
-            hero.SetIdleFacing(enemyOnRight);
-        }
-
-        // v11 : feedback visuel — flash + shake en parallele, mais attendus
-        var flashCo = StartCoroutine(HitFlash());
-        var shakeCo = StartCoroutine(HitShake());
-        TakeDamage(dmgHalves);
-
-        // Attendre que le shake soit fini (le plus long des deux)
-        yield return shakeCo;
-
-        // PAS de contre-attaque automatique : un ennemi blessé (mêlée OU à distance) suit son
-        // comportement normal via le tour par tour (TakeTurn) — ex. un mêlée ne frappe qu au
-        // contact. L action du héros publie OnHeroActionComplete, ce qui active le combat et
-        // enchaîne le tour ennemi ; l ennemi réagit alors selon sa perception/ses règles.
-
-        _isAnimating = false;
-        _isAttacking = false;
-    }
-
-    // =========================================================================
-    // Attaque ennemie → heros
-    // =========================================================================
-
-    public void EnemyAttackDamage() => EnemyAttack();
-
-    private void EnemyAttack()
-    {
-        if (_isDead) return;
-        var gm = GameManager.Instance;
-        if (gm == null || !gm.IsPlaying) return;
-        var ps = PlayerStats.Instance;
-        if (ps == null || !ps.IsAlive) return;
-
-        // Degats en DEMI-COEURS (1 = 0.5 HP). Defense (en coeurs) convertie en demis.
-        int dmgHalves = GetAttackHalfHearts();
-        int defenseHalves = (Equipment.Instance?.Defense ?? 0) * 2;
-        int finalHalves = Mathf.Max(0, dmgHalves - defenseHalves);
-
-        // ─── v13 FIX : publier TOUJOURS pour feedback visuel ───
-        // Meme si finalHalves=0 (defense totale), on publie pour que :
-        //  - HeroCombat joue l animation hurt (flinch)
-        //  - HeartBarUI shake meme sans perte de PV
-        //  - La notification s affiche
-        EventBus.Publish(new OnPlayerDamaged
-        {
-            DamageHalfHearts = finalHalves,
-            Damage = finalHalves / 2,   // info legacy (ignoree par PlayerStats si DamageHalfHearts>0)
-            CurrentHP = 0,
-            MaxHP = 0
-        });
-
-        string msg = finalHalves > 0
-            ? GetEnemyName() + " attaque ! -" + FormatHearts(finalHalves) + " PV"
-            : GetEnemyName() + " attaque ! (bloque)";
-
-        EventBus.Publish(new OnNotification
-        {
-            Message = msg,
-            Type = NotificationType.Damage
-        });
-    }
-
-    // =========================================================================
-    // Degats et mort
-    // =========================================================================
-
-    private void TakeDamage(int dmgHalves)
-    {
-        _currentHalves = Mathf.Max(0, _currentHalves - dmgHalves);
-        _healthBar.ShowFlash(_currentHalves, _maxHalves);   // cœurs visibles un court instant au dégât, puis cachés (sauf hover)
-
-        EventBus.Publish(new OnNotification
-        {
-            Message = GetEnemyName() + " -" + FormatHearts(dmgHalves)
-                    + " PV (" + FormatHearts(_currentHalves) + "/" + (_maxHalves / 2) + ")",
-            Type = NotificationType.Info
-        });
-
-        if (_currentHalves <= 0) Die();
-    }
-
-    private void Die()
-    {
-        if (_isDead) return;
-        _isDead = true;
-
-        // S'il etait pris dans un piege, le piege se detruit avec lui.
         if (_activeTrap != null) { _activeTrap.Remove(); _activeTrap = null; }
-
-        int xp = GetXPValue();
-        EventBus.Publish(new OnXPGained { Amount = xp });
-        EventBus.Publish(new OnNotification
-        {
-            Message = GetEnemyName() + " vaincu ! +" + xp + " XP",
-            Type = NotificationType.Item
-        });
-
-        // Actualiser la grille ACTIVE : elle vide la case et recalcule ses nombres.
-        //
-        // Chantier ②, phase 2b. Avant, cet endroit testait CaveManager.IsInCave et
-        // envoyait tout le reste à GridManager — donc, EN ARÈNE, la mort d un ennemi
-        // était notifiée à la grille de SURFACE aux coordonnées de l arène : elle y
-        // vidait une case et y recalculait les adjacences, pendant qu ArenaGrid, elle,
-        // n apprenait jamais la mort. C est la cause de la resynchronisation de
-        // rattrapage d ArenaGrid (ResyncEnemyContent) et de son commentaire « selon la
-        // version de EnemyInstance.Die la grille d arène n est pas toujours prévenue ».
-        //
-        // OnEnemyDefeated étant désormais dans IGridContext, un seul appel suffit et
-        // chaque grille fait ce qui la concerne — y compris ne rien faire en intérieur.
-        ActiveGrid.Current?.OnEnemyDefeated(_gridX, _gridY);
-
-        StartCoroutine(DeathAnimation());
-
-        // v13 Jour 11 FIX : transition FSM APRES avoir lance l animation,
-        // pour ne pas risquer d interrompre quoi que ce soit.
-        if (_sm != null) _sm.TryTransitionTo(EnemyPhase.Dead, "EnemyInstance.Die");
     }
-
-    // NotifyEnemyDefeatedToActiveGrid() a été SUPPRIMÉE ici (chantier ②, phase 2b).
-    //
-    // Elle aiguillait sur le type concret de la grille active avec un switch, en
-    // portant le commentaire « OnEnemyDefeated n est pas dans IGridContext » — ce
-    // qui n est plus vrai. Et surtout : elle n était appelée de NULLE PART. C était
-    // du code mort qui doublonnait, en mieux, ce que faisait réellement Die().
-    // Son seul apport propre — vider la case — est déjà fait par chaque
-    // implémentation de OnEnemyDefeated. Die() appelle maintenant directement
-    // ActiveGrid.Current?.OnEnemyDefeated(...).
-
-    // =========================================================================
-    // Feedback visuel
-    // =========================================================================
-
-    private IEnumerator HitFlash()
-    {
-        if (_sr == null) yield break;
-        _sr.color = Color.red;
-        yield return WaitCache.Get(0.08f);
-        _sr.color = _originalColor;
-    }
-
-    /// Shake de recul quand l ennemi recoit des degats.
-    /// v11 : amplitude augmentee pour meilleure lisibilite pixel art.
-
-    private IEnumerator HitShake()
-    {
-        var orig = _originalPos;
-        float amp = 0.10f; // v11 : augmente de 0.06 → 0.10
-        for (int i = 0; i < 4; i++) // v11 : 4 iterations au lieu de 3
-        {
-            transform.position = orig + new Vector3(amp, 0f, 0f);
-            yield return WaitCache.Get(0.04f);
-            transform.position = orig + new Vector3(-amp, 0f, 0f);
-            yield return WaitCache.Get(0.04f);
-        }
-        transform.position = orig;
-    }
-
-    private IEnumerator DeathAnimation()
-    {
-        var beh = GetComponent<EnemyBehaviour>();
-        // Desactiver comportement
-        if (beh != null) beh.enabled = false;
-
-        if (_sr != null)
-        {
-            float t = 0f;
-            while (t < 0.4f)
-            {
-                t += Time.deltaTime;
-                _sr.color = Color.Lerp(_originalColor, Color.clear, t / 0.4f);
-                transform.localScale = Vector3.Lerp(Vector3.one, Vector3.zero, t / 0.4f);
-                yield return null;
-            }
-        }
-        Destroy(gameObject);
-    }
-
-    // =========================================================================
-    // Hover
-    // =========================================================================
-
-    public void OnPointerEnter(PointerEventData e)
-    {
-        if (_isDead) return;
-        _hoverUI.OnHoverEnter();
-        // La barre de vie en cœurs n est visible qu au survol (et au flash de dégât).
-        _healthBar.SetHovered(true, _currentHalves, _maxHalves);
-    }
-
-    public void OnPointerExit(PointerEventData e) => ResetHoverVisuals();
-
-    /// <summary>
-    /// Remet cet ennemi dans son apparence « pas survole » : teinte d origine, pas
-    /// d etiquette, pas de rayon de perception, pas de barre de vie.
-    ///
-    /// ─── POURQUOI CE N EST PLUS SEULEMENT DANS OnPointerExit (6h3, correctif) ───
-    ///
-    /// Le rayon de perception restait affiche apres un chargement. La raison est
-    /// mecanique : les overlays sont crees SANS PARENT, a la racine de la scene — ils
-    /// ne disparaissent donc pas quand l ennemi se desactive — et seul OnPointerExit
-    /// les retire. Or Unity n envoie pas OnPointerExit quand le monde change SOUS le
-    /// curseur : la souris n a pas bouge, donc pour Unity rien n est sorti.
-    ///
-    /// C est la meme famille de pieges que les ennemis crees a la racine de la scene
-    /// (6h1 correctif) : un visuel qui ne tient qu a un evenement finit par survivre
-    /// a ce qu il decrivait. Le chargement remet donc l apparence a plat lui-meme.
-    ///
-    /// Apres cet appel, le survol reprend normalement des que le joueur bouge la
-    /// souris — OnPointerEnter se redeclenchera de lui-meme.
-    /// </summary>
-    public void ResetHoverVisuals()
-    {
-        _hoverUI.ResetVisuals();
-        _healthBar.SetHovered(false, _currentHalves, _maxHalves);
-    }
-
-    /// <summary>
-    /// Remet TOUS les ennemis dans leur apparence « pas survole ». Appele au
-    /// chargement d une sauvegarde et a chaque fin de transition de zone, les deux
-    /// moments ou le monde change sous un curseur qui n a pas bouge.
-    /// </summary>
-    public static int ResetAllHoverVisuals()
-    {
-        int n = 0;
-        for (int i = 0; i < All.Count; i++)
-        {
-            var e = All[i];
-            if (e == null) continue;
-            e.ResetHoverVisuals();
-            n++;
-        }
-
-        // 6h3 correctif 2 : et le filet. La boucle ci-dessus ne voit que les ennemis
-        // encore vivants ; au chargement, celui qu on survolait a souvent deja ete
-        // detruit par la reconciliation de la grille, et ses overlays n appartiennent
-        // plus a personne. Celui-ci les atteint quand meme.
-        EnemyHoverUI.DestroyAllPerceptionOverlays();
-
-        return n;
-    }
-
-    // =========================================================================
-    // Donnees par type
-    // =========================================================================
-
-    // ─── CHANTIER ④ 4b : LES QUATRE TABLES DE REPLI ONT DISPARU D ICI ─────────
-    //
-    // Chacune de ces methodes portait son propre « switch » de valeurs en dur,
-    // consulte quand EnemyDatabase n avait pas l entree. Quatre tables, et elles ne
-    // s accordaient pas entre elles : celle des PV ignorait Araignee, Chauve-souris
-    // et les Gobelins (« _ => 2 »), celle des degats ignorait Loup, Mercenaire et
-    // les Bandits (« _ => 1 »). Un ennemi absent de l asset recevait donc des
-    // valeurs fausses EN SILENCE, et differentes selon la question posee.
-    //
-    // Tout est maintenant dans EnemyDefaults — une seule table — et resolu par
-    // EnemyStats, seul arbitre du « asset d abord, defaut ensuite », qui previent en
-    // console quand il sert un defaut.
-    //
-    // Les valeurs sont reproduites au chiffre pres : rien ne change en jeu.
-
-    // GetMaxHP(CellContent) supprime en 4d : son unique appelant (Initialize) passe
-    // desormais EnemyStats.MaxHPHearts(enemyRef) directement, pour que l identifiant
-    // soit pris en compte des la construction de l ennemi.
-
-    /// <summary>Degats d attaque en COEURS — l unite du TIR. Voir EnemyStats.</summary>
-    private int GetAttackDamage() => EnemyStats.AttackHearts(Enemy);
-
-    /// <summary>Degats d attaque en DEMI-COEURS — l unite de la MELEE. Voir EnemyStats.</summary>
-    private int GetAttackHalfHearts() => EnemyStats.AttackHalfHearts(Enemy);
-
-    /// <summary>Formate des demi-coeurs en coeurs lisibles : 1→"0.5", 2→"1", 3→"1.5".</summary>
-    private static string FormatHearts(int halves)
-    {
-        return (halves / 2f).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
-    }
-
-    /// <summary>XP gagnee en TUANT cet ennemi. Distincte de l XP de decouverte.</summary>
-    private int GetXPValue() => EnemyStats.XpOnKill(Enemy);
-
-    private string GetEnemyName() => EnemyStats.DisplayName(Enemy);
 }

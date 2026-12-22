@@ -122,6 +122,16 @@ public class FogOfWar : MonoBehaviour
     private void OnGridGenerated(OnGridGenerated e)
     {
         _cellStep = ActiveGrid.Current?.CellStep ?? _cellStep;
+
+        // Regen / restauration COMPLETE : la hauteur repart de e.Height. Il FAUT
+        // reinitialiser les dimensions en attente (accumulees en Mathf.Max au fil des
+        // montees, jamais rabaissees), sinon la fin de BuildFogNextFrame voit
+        // _pendingFogHeight > e.Height et RE-ETEND le fog jusqu'a l'ancien maximum —
+        // du fog des chunks superieurs reapparait alors au-dessus de la hauteur
+        // restauree, alors que l'XP (donc la hauteur debloquee) est retombee bas.
+        _pendingFogWidth = e.Width;
+        _pendingFogHeight = e.Height;
+
         ClearAll();
         if (_buildCoroutine != null) StopCoroutine(_buildCoroutine);
         _buildCoroutine = StartCoroutine(BuildFogNextFrame(e.Width, e.Height));
@@ -261,25 +271,6 @@ public class FogOfWar : MonoBehaviour
         for (int x = 0; x < gm.Width; x++)
             for (int y = 0; y < gm.Height; y++)
                 UpdateCell(x, y, gm);
-    }
-
-    /// <summary>
-    /// 6m-2 : reconstruction COMPLÈTE du brouillard pour width×height — à utiliser au
-    /// CHARGEMENT d'une sauvegarde. RefreshAll() ne fait que RECOLORER les overlays
-    /// déjà en place ; or après un « Continuer » les overlays sont périmés (une partie
-    /// jouée les a retirés sur les cases révélées, et la grille a pu changer de
-    /// taille). Résultat : des cases redevenues cachées n'avaient plus de brouillard
-    /// par-dessus → leur fond « hidden ground » transparaissait, en forme de zone
-    /// découverte, et de plus en plus à chaque mort/continue. On repart donc de zéro,
-    /// exactement comme à la génération d'une grille (ClearAll + BuildFogSync), puis on
-    /// colore selon l'état restauré. Synchrone : l'état doit être correct dès la reprise.
-    /// </summary>
-    public void RebuildFor(int width, int height)
-    {
-        _cellStep = ActiveGrid.Current?.CellStep ?? _cellStep;
-        ClearAll();
-        BuildFogSync(width, height);
-        RefreshAll();
     }
 
     private void UpdateCell(int x, int y, IGridContext gm)

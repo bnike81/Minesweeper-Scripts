@@ -81,6 +81,7 @@ public class CoastGenerator : MonoBehaviour
         EventBus.Subscribe<OnRunStarted>(OnRunStarted);
         EventBus.Subscribe<OnGridGenerated>(OnGridGenerated);
         EventBus.Subscribe<OnGridExtended>(OnGridExtended);
+        EventBus.Subscribe<OnWorldRestored>(OnWorldRestored);
     }
 
     private void OnDisable()
@@ -88,6 +89,7 @@ public class CoastGenerator : MonoBehaviour
         EventBus.Unsubscribe<OnRunStarted>(OnRunStarted);
         EventBus.Unsubscribe<OnGridGenerated>(OnGridGenerated);
         EventBus.Unsubscribe<OnGridExtended>(OnGridExtended);
+        EventBus.Unsubscribe<OnWorldRestored>(OnWorldRestored);
     }
 
     // =========================================================================
@@ -95,6 +97,18 @@ public class CoastGenerator : MonoBehaviour
     // =========================================================================
 
     private void OnRunStarted(OnRunStarted e)
+    {
+        _generated = false;
+        Clear();
+    }
+
+    /// <summary>
+    /// Restauration de monde (« Continuer » / chargement). Meme reset qu'OnRunStarted —
+    /// qui ne se declenche PAS au continue, laissant _generated bloque a true (herite de
+    /// la partie morte). On repart propre ; la cote se regenerera par le chemin NORMAL
+    /// (OnGridExtended) en re-grimpant a son niveau, en sync avec la plage/les distances.
+    /// </summary>
+    private void OnWorldRestored(OnWorldRestored e)
     {
         _generated = false;
         Clear();

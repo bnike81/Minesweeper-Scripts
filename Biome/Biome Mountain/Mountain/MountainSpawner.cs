@@ -25,6 +25,8 @@ public class MountainSpawner : MonoBehaviour
 
     private bool _generated = false;
     private readonly List<GameObject> _allSpawned = new(128);
+    private MountainWFCGenerator _lastWfc;
+    private MountainBuilder _lastBuilder;
 
     // =========================================================================
     // INIT
@@ -39,14 +41,14 @@ public class MountainSpawner : MonoBehaviour
     {
         EventBus.Subscribe<OnGridExtended>(OnGridExtended);
         EventBus.Subscribe<OnRunStarted>(OnRunStarted);
-        EventBus.Subscribe<OnWorldReloaded>(OnWorldReloaded);
+        EventBus.Subscribe<OnWorldRestored>(OnWorldRestored);
     }
 
     private void OnDisable()
     {
         EventBus.Unsubscribe<OnGridExtended>(OnGridExtended);
         EventBus.Unsubscribe<OnRunStarted>(OnRunStarted);
-        EventBus.Unsubscribe<OnWorldReloaded>(OnWorldReloaded);
+        EventBus.Unsubscribe<OnWorldRestored>(OnWorldRestored);
     }
 
     private void OnRunStarted(OnRunStarted e)
@@ -57,44 +59,18 @@ public class MountainSpawner : MonoBehaviour
         MountainBuilder.ClearSliceCache();
     }
 
-    // Monde recharge. La montagne est PROCEDURALE (WFC) et n est pas serialisee —
-    // seul son masque l est. On ne peut donc pas la restaurer a l identique.
-    //
-    // • Si l etat charge est ANTERIEUR a son apparition (niveau charge < niveau
-    //   d apparition — cas de la save auto initiale, niveau 1), l ancienne montagne
-    //   d avant le game over est devenue flottante au-dessus de la grille revenue en
-    //   bas. On DEMONTE l ensemble du bloc montagne — montagne + plateau HighGrid +
-    //   grottes rattachees — pour repartir propre. Il se regenerera (nouvelle
-    //   generation, accepte) quand le joueur remontera au bon niveau.
-    //
-    //   IMPORTANT : on deref AUSSI les grottes dans CaveManager. Sans ca, le respawn
-    //   a la remontee retomberait sur le garde-anti-doublon de RegisterEntrance et sur
-    //   _generatedCaves -> la grotte ne serait jamais recreee (grottes inenterables,
-    //   la regression du tour precedent).
-    //
-    // • Sinon (save posterieure a l apparition, ex. feu de camp niveau avance), la
-    //   montagne/les grottes en scene n ont PAS ete detruites par le chargement : on
-    //   ne touche a rien. Les reinitialiser les ferait disparaitre sans respawn.
-    private void OnWorldReloaded(OnWorldReloaded e)
+    /// <summary>
+    /// Restauration de monde (« Continuer » / chargement). Meme teardown qu'OnRunStarted —
+    /// qui ne se declenche PAS au continue, laissant _generated bloque a true. On repart
+    /// propre ; la montagne se regenerera par le chemin NORMAL (OnGridExtended) en
+    /// re-grimpant a son niveau, retablissant la distance minimum montagne-cote.
+    /// </summary>
+    private void OnWorldRestored(OnWorldRestored e)
     {
-        if (_recipe == null) return;
-        if (e.Level >= _recipe.spawnAtLevel) return;   // save posterieure : ne rien toucher
-
-        // Montagne
         _generated = false;
         foreach (var go in _allSpawned) if (go) Destroy(go);
         _allSpawned.Clear();
         MountainBuilder.ClearSliceCache();
-
-        // Plateau HighGrid (cases + visuels)
-        HighGrid.Instance?.Clear();
-
-        // Grottes rattachees a la montagne
-        CaveManager.Instance?.ResetForReload();
-
-        Debug.Log($"[MountainSpawner] Monde recharge au niveau {e.Level} (< apparition " +
-                  $"{_recipe.spawnAtLevel}) : montagne + plateau + grottes demontes, " +
-                  $"respawn a la remontee.");
     }
 
     // =========================================================================
@@ -109,15 +85,24 @@ public class MountainSpawner : MonoBehaviour
             if (Random.value <= _recipe.spawnChance)
                 StartCoroutine(SpawnMountainNextFrame());
         }
+        else if (_generated && _lastWfc != null && _lastBuilder != null)
+        {
+            // Re-réserver les cellules montagne sur les nouvelles rangées de grille
+            StartCoroutine(ReReserveNextFrame());
+        }
+    }
 
-        // NOTE : on NE re-réserve PLUS le plateau à chaque extension. La montagne
-        // occupe des rangées FIXES, posées une fois au spawn ; EnsureGridCapacity
-        // préserve les cellules existantes (références copiées, drapeaux intacts) et
-        // le spawn des nouveaux chunks ne touche que les nouvelles rangées, bien
-        // au-dessus. La réservation + le masquage des vues (ClearMainGridPlateau) sont
-        // donc déjà définitifs depuis SpawnMountainWFC. L'ancien re-balayage par
-        // extension ne faisait que re-parcourir toute la grille pour « 0 case » neuve
-        // (voir log : « Plateau réservé : 0 cases ») — coût et bruit inutiles.
+    private IEnumerator ReReserveNextFrame()
+    {
+        yield return null;
+        yield return null;
+        // Re-marquer les sprites montagne sur les cellules existantes
+        foreach (var p in _lastWfc.Placements)
+        {
+            _lastBuilder.Reserve(p.gridX, p.gridY, MountainPieceData.GetHeight(p.type));
+        }
+        _lastBuilder.ReservePlateau(_lastWfc.Placements);
+        _lastBuilder.ClearMainGridPlateau();
     }
 
     private IEnumerator SpawnMountainNextFrame()
@@ -178,6 +163,10 @@ public class MountainSpawner : MonoBehaviour
 
         // Enregistrer le plateau sur le HighGrid commun
         builder.RegisterHighGrid();
+
+        // Sauvegarder pour re-réserver quand la grille s'étend
+        _lastWfc = wfc;
+        _lastBuilder = builder;
 
         // Générer la cave de cette montagne (additif si une autre existe)
         CaveManager.Instance?.GenerateCave(_caveIndex);
