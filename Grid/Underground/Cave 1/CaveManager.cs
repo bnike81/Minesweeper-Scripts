@@ -282,28 +282,6 @@ public class CaveManager : MonoBehaviour
         _undergroundGrid?.Clear();
     }
 
-    /// <summary>
-    /// Dereferences toutes les grottes enregistrees (portails surface, caves generees,
-    /// agencements) et vide la grille souterraine. A appeler quand on recharge un etat
-    /// ANTERIEUR a l apparition des montagnes (p.ex. autosave niveau 1) : les grottes
-    /// etaient rattachees a des montagnes qui vont etre demontees, donc leurs
-    /// enregistrements sont devenus perimes. Sans ce reset, le respawn de montagne a la
-    /// remontee retomberait sur le garde-anti-doublon (RegisterEntrance) et sur
-    /// _generatedCaves, et la grotte ne serait jamais recreee -> plus de grotte
-    /// enterable. A n appeler qu en surface (hors grotte) : le Continuer passe par la
-    /// remontee surface avant de charger.
-    /// </summary>
-    public void ResetForReload()
-    {
-        _portalLinks.Clear();
-        _generatedCaves.Clear();
-        _caveLayouts.Clear();
-        IsInCave = false;
-        _undergroundContent?.SetActive(false);
-        _undergroundGrid?.Clear();
-        Debug.Log("[CaveManager] Grottes deref (rechargement sous le niveau d apparition).");
-    }
-
     // =========================================================================
     // ENREGISTREMENT DES PORTAILS SURFACE
     //
@@ -635,11 +613,6 @@ public class CaveManager : MonoBehaviour
     private void RevealSafeZone(int cx, int cy)
     {
         if (_undergroundGrid == null) return;
-
-        // On collecte les cases SÛRES de la zone de spawn (révélées ou déjà révélées)
-        // pour les publier ensuite : c est ce qui relance le check d activation du
-        // combat (voir plus bas).
-        var zone = new List<Cell>();
         for (int dx = -1; dx <= 1; dx++)
             for (int dy = -1; dy <= 1; dy++)
             {
@@ -647,26 +620,12 @@ public class CaveManager : MonoBehaviour
                 if (!_undergroundGrid.IsInBounds(nx, ny)) continue;
                 if (!_undergroundGrid.IsFloor(nx, ny)) continue;
                 var cell = _undergroundGrid.GetCell(nx, ny);
-                if (cell == null) continue;
+                if (cell == null || cell.IsRevealed) continue;
                 // Ne révéler que les cases sûres (pas d'ennemis dans la zone de spawn)
-                if (!cell.IsRevealed && !cell.IsDangerous)
+                if (!cell.IsDangerous)
                     cell.ForceReveal();
-                zone.Add(cell);
             }
         UndergroundCellView.RefreshAllViews();
-
-        // RELANCE DU CHECK D ACTIVATION DE COMBAT.
-        //
-        // Le TurnManager ne (ré)évalue les ennemis pour le combat que sur
-        // OnCellsRevealed ou une action du héros. À la RE-ENTRÉE dans une grotte déjà
-        // explorée, AUCUNE nouvelle case n est révélée (elles le sont déjà) et aucune
-        // action n a encore eu lieu : le check ne repartait donc jamais, et les
-        // ennemis déjà révélés restaient hors combat — figés, inattaquables. En
-        // publiant la révélation de la zone de spawn ici (y compris cases déjà
-        // révélées), on déclenche DelayedActivationCheck, qui réévalue TOUS les
-        // ennemis présents. Sûr aussi à la 1re entrée (il ne fait que réévaluer).
-        if (zone.Count > 0)
-            EventBus.Publish(new OnCellsRevealed { Cells = zone, IsSummary = false });
     }
 
     // =========================================================================

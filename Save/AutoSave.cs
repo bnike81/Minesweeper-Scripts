@@ -1,5 +1,4 @@
-﻿using System.Collections;
-using UnityEngine;
+﻿using UnityEngine;
 
 /// <summary>
 /// AutoSave — sauvegardes AUTOMATIQUES déclenchées par le système (pas par le
@@ -42,13 +41,6 @@ public class AutoSave : MonoBehaviour
     /// autoriser (ou non) le premier clic.
     /// </summary>
     public bool Ready { get; private set; } = true;
-
-    private bool _saving;
-
-    // Marge d'images après que la grille et le brouillard sont prêts : plage et côte
-    // peignent leurs cases 1 à 2 images APRÈS (coroutines lancées sur le même
-    // OnGridGenerated). On attend un peu plus pour capturer un terrain COMPLET.
-    private const int SettleMarginFrames = 6;
 
     /// <summary>
     /// Raccourci sûr : prêt si aucun AutoSave n'existe (on ne bloque jamais par
@@ -93,38 +85,15 @@ public class AutoSave : MonoBehaviour
     private void OnRunStarted(OnRunStarted e)
     {
         Ready = false;
-        _saving = false;
-        StopAllCoroutines();
     }
 
-    // Fin de génération de grille → on attend que le MONDE soit stabilisé, puis save
-    // initiale → monde prêt (premier clic ouvert). Le garde évite tout déclenchement
-    // sur un OnGridGenerated qui ne serait pas celui d'un démarrage (les extensions de
-    // grille passent par un autre événement, mais on reste défensif).
+    // Fin de génération de grille → save initiale → monde prêt (premier clic ouvert).
+    // Le garde `if (Ready)` évite tout déclenchement sur un OnGridGenerated qui ne
+    // serait pas celui d'un démarrage (les extensions de grille passent par un autre
+    // événement, mais on reste défensif).
     private void OnGridGenerated(OnGridGenerated e)
     {
-        if (Ready || _saving) return;
-        _saving = true;
-        StartCoroutine(SaveWhenWorldSettled());
-    }
-
-    // La grille est générée, MAIS les générateurs de terrain (plage, côte) peignent
-    // leurs cases dans des coroutines différées, APRÈS OnGridGenerated. Sauvegarder
-    // tout de suite capturerait un terrain incomplet (plage/côte manquantes au
-    // rechargement). On attend donc que la grille et le brouillard aient fini de se
-    // construire — les conditions que la côte attend elle-même — puis une marge
-    // d'images pour laisser plage/côte poser leurs dernières cases.
-    private IEnumerator SaveWhenWorldSettled()
-    {
-        yield return null; // laisser démarrer les coroutines de terrain
-
-        while (MainGrid.Instance != null && MainGrid.Instance.IsSpawning)
-            yield return null;
-        while (FogOfWar.Instance != null && FogOfWar.Instance.IsBuilding)
-            yield return null;
-
-        for (int i = 0; i < SettleMarginFrames; i++)
-            yield return null;
+        if (Ready) return;
 
         SaveInitial();
 
@@ -132,7 +101,6 @@ public class AutoSave : MonoBehaviour
         // cas d'échec, « Continuer » retombera simplement sur le garde-fou nouvelle
         // partie (il n'y aura pas de slot 0 à recharger).
         Ready = true;
-        _saving = false;
     }
 
     /// <summary>

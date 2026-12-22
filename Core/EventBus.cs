@@ -64,14 +64,6 @@ public struct OnGameStateChanged { public GameState OldState, NewState; }
 public struct OnGridGenerated { public int Width, Height; }
 public struct OnGridDataReady { public int Width, Height; }
 public struct OnGridExtended { public int NewHeight, Level; }
-
-// Monde recharge depuis une sauvegarde (bouton Continuer / chargement). Publie en
-// FIN de SaveSystem.Load, une fois toutes les restaurations faites. Au chargement,
-// aucun OnGridGenerated / OnRunStarted / OnGridExtended ne se declenche — c est tout
-// l interet (pas de tempete d evenements) — donc RIEN ne se nettoie ni ne se
-// reconstruit tout seul. Les systemes de decor (ferme/moutons, montagnes/HighGrid) et
-// les vues de case s en servent pour se re-synchroniser sur l etat charge.
-public struct OnWorldReloaded { public int Width, Height, Level; }
 public struct OnCellRevealed { public int X, Y; public CellContent Content; }
 public struct OnCellsRevealed
 {

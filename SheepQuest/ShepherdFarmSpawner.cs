@@ -87,7 +87,6 @@ public class ShepherdFarmSpawner : MonoBehaviour
         EventBus.Subscribe<OnGridExtending>(OnGridExtending);
         EventBus.Subscribe<OnGridExtended>(OnGridExtended);
         EventBus.Subscribe<OnRunStarted>(OnRunStarted);
-        EventBus.Subscribe<OnWorldReloaded>(OnWorldReloaded);
     }
 
     private void OnDisable()
@@ -97,34 +96,6 @@ public class ShepherdFarmSpawner : MonoBehaviour
         EventBus.Unsubscribe<OnGridExtending>(OnGridExtending);
         EventBus.Unsubscribe<OnGridExtended>(OnGridExtended);
         EventBus.Unsubscribe<OnRunStarted>(OnRunStarted);
-        EventBus.Unsubscribe<OnWorldReloaded>(OnWorldReloaded);
-    }
-
-    // Monde recharge. La ferme et les moutons sont places sur des chunks d extension
-    // (level >= _spawnAtLevel) et ne sont PAS sauvegardes en objets — ils se
-    // re-spawnent via OnGridExtending/OnGridExtended quand on remonte de niveau.
-    //
-    // • Si l etat charge est ANTERIEUR a leur apparition (level charge < _spawnAtLevel
-    //   — cas save auto initiale, niveau 1), les moutons/ferme d avant le game over
-    //   sont restes en scene (aucun OnGridGenerated ne les a nettoyes au chargement) :
-    //   on les efface et on remet les drapeaux a zero, sinon la remontee de niveau en
-    //   spawnera une DEUXIEME serie (doublons qui s accumulent a chaque Continuer).
-    //
-    // • Sinon (save posterieure a l apparition), on laisse tel quel : les objets en
-    //   scene sont les bons, et les reinitialiser les ferait disparaitre sans respawn
-    //   (OnGridExtending au niveau d apparition ne repassera plus).
-    private void OnWorldReloaded(OnWorldReloaded e)
-    {
-        if (e.Level >= _spawnAtLevel) return;   // save posterieure : ne rien toucher
-
-        ClearSpawned();
-        _farmCells = new List<Vector2Int>();
-        _allSheepPositions = new List<Vector2Int>();
-        _farmReserved = false;
-        _farmSpawned = false;
-
-        Debug.Log($"[ShepherdFarm] Monde recharge au niveau {e.Level} (< apparition " +
-                  $"{_spawnAtLevel}) : ferme/moutons effaces, respawn a la remontee.");
     }
 
     private void OnRunStarted(OnRunStarted evt)
