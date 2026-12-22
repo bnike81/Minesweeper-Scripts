@@ -42,7 +42,10 @@ public class MountainSpawner : MonoBehaviour
         EventBus.Subscribe<OnGridExtended>(OnGridExtended);
         EventBus.Subscribe<OnRunStarted>(OnRunStarted);
 <<<<<<< HEAD
+<<<<<<< HEAD
         EventBus.Subscribe<OnWorldRestored>(OnWorldRestored);
+=======
+>>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
 =======
 >>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
     }
@@ -52,7 +55,10 @@ public class MountainSpawner : MonoBehaviour
         EventBus.Unsubscribe<OnGridExtended>(OnGridExtended);
         EventBus.Unsubscribe<OnRunStarted>(OnRunStarted);
 <<<<<<< HEAD
+<<<<<<< HEAD
         EventBus.Unsubscribe<OnWorldRestored>(OnWorldRestored);
+=======
+>>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
 =======
 >>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
     }
@@ -65,6 +71,7 @@ public class MountainSpawner : MonoBehaviour
         MountainBuilder.ClearSliceCache();
     }
 
+<<<<<<< HEAD
 <<<<<<< HEAD
     /// <summary>
     /// Restauration de monde (« Continuer » / chargement). Meme teardown qu'OnRunStarted —
@@ -80,6 +87,8 @@ public class MountainSpawner : MonoBehaviour
         MountainBuilder.ClearSliceCache();
     }
 
+=======
+>>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
 =======
 >>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
     // =========================================================================
