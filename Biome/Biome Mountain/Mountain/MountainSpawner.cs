@@ -45,7 +45,10 @@ public class MountainSpawner : MonoBehaviour
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
         EventBus.Subscribe<OnWorldRestored>(OnWorldRestored);
+=======
+>>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
 =======
 >>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
 =======
@@ -64,7 +67,10 @@ public class MountainSpawner : MonoBehaviour
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
         EventBus.Unsubscribe<OnWorldRestored>(OnWorldRestored);
+=======
+>>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
 =======
 >>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
 =======
@@ -87,6 +93,7 @@ public class MountainSpawner : MonoBehaviour
 <<<<<<< HEAD
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
     /// <summary>
     /// Restauration de monde (« Continuer » / chargement). Meme teardown qu'OnRunStarted —
     /// qui ne se declenche PAS au continue, laissant _generated bloque a true. On repart
@@ -101,6 +108,8 @@ public class MountainSpawner : MonoBehaviour
         MountainBuilder.ClearSliceCache();
     }
 
+=======
+>>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
 =======
 >>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
 =======
