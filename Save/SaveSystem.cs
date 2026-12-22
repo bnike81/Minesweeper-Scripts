@@ -155,7 +155,7 @@ public class SaveSystem : MonoBehaviour
     /// </summary>
     public static bool CanSaveNow(out string raison) => SaveGuard.CanSaveNow(out raison);
 
-    public static bool Save(int slot = 0, bool systemSnapshot = false)
+    public static bool Save(int slot = 0)
     {
         // ─── 6i : LE GARDE-FOU ───
         //
@@ -167,7 +167,7 @@ public class SaveSystem : MonoBehaviour
         // Plutot que de restaurer ces machines — fragile, et a refaire pour chaque
         // systeme a venir — on refuse d ecrire quand l etat n est pas propre. Voir
         // SaveGuard pour le raisonnement complet.
-        if (!SaveGuard.CanSaveNow(out string refus, systemSnapshot))
+        if (!SaveGuard.CanSaveNow(out string refus))
         {
             Debug.LogWarning($"[Save] Sauvegarde refusee : {refus}");
             return false;

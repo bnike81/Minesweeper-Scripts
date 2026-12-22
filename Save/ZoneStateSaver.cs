@@ -49,12 +49,6 @@ public class ZoneStateSaver : MonoBehaviour, ISaveable
 {
     private static ZoneStateSaver _host;
 
-    // 6m-2 : transition SEQUENCEE grotte -> interieur (voir RestoreState). On memorise
-    // la porte du batiment cible et on n y entre qu une fois la surface prete, pour ne
-    // jamais enchainer deux changements de scene dans la meme image.
-    private Vector2Int _pendingIndoorEntrance;
-    private bool _pendingIndoorAfterCave;
-
     /// <summary>
     /// Aucun composant de scene ne porte « la zone courante » — elle est deduite.
     /// L hote est donc cree a l execution, comme EnemyStateSaver le fait pour l etat
@@ -67,24 +61,10 @@ public class ZoneStateSaver : MonoBehaviour, ISaveable
         if (_host != null) return;
         var go = new GameObject("ZoneStateSaver");
         _host = go.AddComponent<ZoneStateSaver>();
-
-        // 6m-2 BUILD FIX : hote runtime persistant (voir DeathSequence). Sans cela
-        // il est detruit au changement de scene dans le .exe, et la restauration de
-        // zone au chargement (dont la sequence grotte -> interieur) n a plus d hote.
-        DontDestroyOnLoad(go);
     }
 
     private void OnEnable() => SaveSystem.Register(this);
-    private void OnDisable()
-    {
-        SaveSystem.Unregister(this);
-        // Ne pas laisser trainer l abonnement de la transition sequencee.
-        if (_pendingIndoorAfterCave)
-        {
-            _pendingIndoorAfterCave = false;
-            EventBus.Unsubscribe<OnZoneTransitionComplete>(OnSurfaceReadyEnterBuilding);
-        }
-    }
+    private void OnDisable() => SaveSystem.Unregister(this);
 
     // =========================================================================
     // Format
@@ -200,44 +180,10 @@ public class ZoneStateSaver : MonoBehaviour, ISaveable
             // ─── Rentrer dans l interieur (6m-1) ─────────────────────────────
             case GridLayer.Indoor:
                 {
-                    // 6m-2 : grotte -> interieur. Ce cas survient VRAIMENT depuis la 6m-2 :
-                    // on meurt en grotte, « Continuer » recharge le dernier repos — qui est
-                    // en interieur (tente, sac de couchage). On ne peut pas enchainer deux
-                    // changements de scene dans la meme image (course de transitions), donc
-                    // on les SEQUENCE : sortir d abord en surface, puis n entrer dans le
-                    // batiment qu une fois la surface prete (OnZoneTransitionComplete). Le
-                    // sommeil est ensuite rejoue par RestController (rang 28) des que la
-                    // tente est chargee — meme mecanique que le chargement depuis la surface.
                     if (current == GridLayer.Underground)
                     {
-                        if (d.entranceX < 0 || d.entranceY < 0)
-                        {
-                            Debug.LogWarning("[Save] world.zone : repos en interieur sans case de " +
-                                             "batiment (sauvegarde anterieure a la 6m) — on se " +
-                                             "contente de remonter en surface.");
-                            CaveManager.Instance?.ExitToSurface();
-                            return;
-                        }
-
-                        var cmExit = CaveManager.Instance;
-                        var imTarget = IndoorManager.Instance;
-                        if (cmExit == null || imTarget == null)
-                        {
-                            Debug.LogWarning("[Save] world.zone : grotte -> interieur impossible " +
-                                             "(CaveManager ou IndoorManager absent). On tente au " +
-                                             "moins la remontee en surface.");
-                            cmExit?.ExitToSurface();
-                            return;
-                        }
-
-                        _pendingIndoorEntrance = new Vector2Int(d.entranceX, d.entranceY);
-                        _pendingIndoorAfterCave = true;
-                        EventBus.Subscribe<OnZoneTransitionComplete>(OnSurfaceReadyEnterBuilding);
-
-                        Debug.Log($"[Save] world.zone : grotte -> interieur sequence — sortie grotte, " +
-                                  $"puis entree batiment ({d.entranceX},{d.entranceY}) a la fin de " +
-                                  $"transition surface.");
-                        cmExit.ExitToSurface();
+                        Debug.LogWarning("[Save] world.zone : restauration interieur depuis la grotte " +
+                                         "non prise en charge en une etape. On reste sur place.");
                         return;
                     }
 
@@ -291,31 +237,5 @@ public class ZoneStateSaver : MonoBehaviour, ISaveable
                                  $"(l arene n est pas une zone de sauvegarde). On reste sur {current}.");
                 break;
         }
-    }
-
-    // =========================================================================
-    // 6m-2 : 2e temps de la transition sequencee grotte -> interieur.
-    //
-    // Abonne juste apres avoir lance la sortie de grotte. Des que la SURFACE est
-    // prete (fin de la transition de remontee), on entre enfin dans le batiment —
-    // une image apres, jamais pendant la premiere transition. On ignore tout autre
-    // evenement (on n agit que sur MainGrid) et on se desabonne aussitot : l entree
-    // qui suit declenchera sa propre transition (Zone = Indoor), a ne pas confondre.
-    // =========================================================================
-    private void OnSurfaceReadyEnterBuilding(OnZoneTransitionComplete e)
-    {
-        if (e.Zone != SceneLoader.ZoneScene.MainGrid) return;
-        if (!_pendingIndoorAfterCave)
-        {
-            EventBus.Unsubscribe<OnZoneTransitionComplete>(OnSurfaceReadyEnterBuilding);
-            return;
-        }
-
-        _pendingIndoorAfterCave = false;
-        EventBus.Unsubscribe<OnZoneTransitionComplete>(OnSurfaceReadyEnterBuilding);
-
-        Debug.Log($"[Save] world.zone : surface prete -> entree batiment " +
-                  $"({_pendingIndoorEntrance.x},{_pendingIndoorEntrance.y}).");
-        IndoorManager.Instance?.EnterBuilding(_pendingIndoorEntrance.x, _pendingIndoorEntrance.y);
     }
 }

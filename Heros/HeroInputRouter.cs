@@ -76,18 +76,6 @@ public class HeroInputRouter : MonoBehaviour
         // heros s arrete donc des la premiere ligne.
         if (_state.IsDead) return;
 
-        // 6m-2 : DORMANCE (sac de couchage / lit). Tant que le héros dort, AUCUN
-        // clic ne doit agir — ni déplacement, ni reveal, ni bascule d'overlay
-        // visée/pose, ni débat de piège. On réveille UNIQUEMENT en cliquant le sac
-        // ou le héros (géré par SleepingBag, composant à part, donc non impacté par
-        // cette barrière). Même emplacement et même logique que la mort ci-dessus :
-        // on coupe tout le dispatch de clic dès la première ligne.
-        //
-        // Version simple : la source de vérité est RestController.IsResting — l'état
-        // « dormance action-objet ». Le jour où un ennemi endormira le héros
-        // (« dormant passif »), il suffira d'ajouter sa condition ici, à côté.
-        if (RestController.Instance != null && RestController.Instance.IsResting) return;
-
         if (_mouse == null) { _mouse = Mouse.current; return; }
         if (!_mouse.leftButton.wasPressedThisFrame) return;
         if (IsOverUI()) return;

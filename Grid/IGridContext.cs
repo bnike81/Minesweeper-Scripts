@@ -38,23 +38,6 @@ public interface IGridContext
     /// </summary>
     bool IsBlocked(int x, int y);
 
-    /// <summary>
-    /// True si la case est un MUR DUR : infranchissable AUSSI bien à la marche
-    /// qu'au SAUT (montagne, mer, mur/contour de grotte, mur de bâtiment…).
-    ///
-    /// Distinction clé avec IsBlocked : IsBlocked couvre tout ce qui arrête la
-    /// MARCHE — y compris le fog et les cases cachées FRANCHISSABLES ; IsHardWall
-    /// ne couvre QUE ce qui arrête aussi le SAUT. Le « survolable » (fog/arbres en
-    /// surface, sol caché sous le brouillard en grotte) vérifie donc
-    /// IsBlocked == true MAIS IsHardWall == false.
-    ///
-    /// C'est la notion unifiée qui permet à HeroJump / HeroJumpNavigator de
-    /// n'autoriser le survol que des cases cachées franchissables, jamais d'un
-    /// mur dur — en surface (montagne/mer) comme en grotte (murs/contours) —
-    /// chaque grille la définissant selon sa logique propre.
-    /// </summary>
-    bool IsHardWall(int x, int y);
-
     // ── Révélation ────────────────────────────────────────────────────────────
     RevealResult RevealCell(int x, int y);
 

@@ -435,19 +435,6 @@ public class ArenaGrid : MonoBehaviour, IGridContext
     }
 
     /// <summary>
-    /// IGridContext — mur dur (infranchissable marche ET saut) en arène :
-    /// terrain non-sol / obstacle (Cell.IsObstacle) et hors-bornes. Les cases
-    /// cachées non-obstacle restent survolables (survol d'arbres déjà en place en
-    /// arène). Même sémantique que la surface — aucun changement de saut en arène.
-    /// </summary>
-    public bool IsHardWall(int x, int y)
-    {
-        if (!IsInBounds(x, y)) return true;
-        var cell = _grid[x, y];
-        return cell == null || cell.IsObstacle;
-    }
-
-    /// <summary>
     /// Révèle une case. Même déroulé que GridManager.RevealCell :
     ///   danger (ennemi, piège, boss) → révélation simple, pas de cascade
     ///   case vide ou chiffre         → cascade (FloodFill)

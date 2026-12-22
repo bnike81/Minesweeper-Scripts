@@ -86,9 +86,6 @@ public class SlotUI : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, 
     public void OnPointerClick(PointerEventData eventData)
     {
         if (HeroState.HeroIsDead) return;   // 6k1c : un mort ne reagit a rien
-        // 6m-2 : endormi (sac/lit) → aucune action d'inventaire ni d'arme avant le
-        // réveil. Même garde que la mort, sur l'état « dormance action-objet ».
-        if (RestController.Instance != null && RestController.Instance.IsResting) return;
         if (eventData.button != PointerEventData.InputButton.Left) return;
         if (_slotData == null || _slotData.IsEmpty) return;
 

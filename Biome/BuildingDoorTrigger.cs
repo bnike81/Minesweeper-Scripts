@@ -57,9 +57,14 @@ public class BuildingDoorTrigger : MonoBehaviour
         var hero = HeroController.Instance;
         if (hero == null) return;
 
-        // A (portails) : toujours marcher jusqu'a la porte PUIS entrer (au lieu d'entrer
-        // au clic des qu'on est a 2 cases). Meme pattern que #4 (atteindre le point avant d'agir).
-        hero.ApproachThenEnterBuilding(_gridX, _gridY);
+        int dist = Mathf.Max(
+            Mathf.Abs(hero.GridPosition.x - _gridX),
+            Mathf.Abs(hero.GridPosition.y - _gridY));
+
+        if (dist <= 2)
+            IndoorManager.Instance.EnterBuilding(_gridX, _gridY);
+        else
+            hero.ApproachCaveEntrance(_gridX, _gridY);
     }
 
     private void OnDestroy() => TooltipUI.Hide();

@@ -280,8 +280,7 @@ public class UndergroundCellView : MonoBehaviour, IPointerClickHandler
         // CaveManager.ExitCave determine quel portail surface correspond.
         if (_isExitPortal || _isEntryPortal)
         {
-            // A (portails) : marcher jusqu'au portail PUIS remonter (au lieu de transiter au clic).
-            HeroController.Instance?.ApproachThenExitCave(_cell.X, _cell.Y);
+            CaveManager.Instance?.ExitCave(_cell.X, _cell.Y);
             return;
         }
 

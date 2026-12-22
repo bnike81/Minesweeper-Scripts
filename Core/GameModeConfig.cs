@@ -55,16 +55,6 @@ public class GameModeConfig : MonoBehaviour
              "lancer ne decremente plus et n'est jamais bloque a 0.")]
     [SerializeField] private bool _cheatInfiniteDeployables = false;
 
-    [Tooltip("Portails/indoors SANS deplacement — pour le developpement. Si active : cliquer " +
-             "une entree OU sortie (grotte, cabane, tente) transite INSTANTANEMENT, sans que le " +
-             "heros marche jusqu'a la porte.")]
-    [SerializeField] private bool _cheatInstantPortals = false;
-
-    [Tooltip("Endurance ILLIMITEE — pour le developpement. La stamina reste au maximum en " +
-             "permanence : aucun deplacement/attaque ne la consomme et rien n'est jamais bloque " +
-             "par la fatigue. Utile tant que l'equilibrage de l'endurance n'est pas finalise.")]
-    [SerializeField] private bool _cheatUnlimitedStamina = false;
-
     // ─── Accesseurs ──────────────────────────────────────────────────────────
 
     public bool IsDebug => _mode == GameMode.Debug;
@@ -85,12 +75,6 @@ public class GameModeConfig : MonoBehaviour
 
     /// <summary>Cheat dev : objets deposables infinis (piege/fumigene).</summary>
     public bool CheatInfiniteDeployables => _cheatInfiniteDeployables;
-
-    /// <summary>Cheat dev : entrer/sortir des portails et indoors sans deplacement (instantane).</summary>
-    public bool CheatInstantPortals => _cheatInstantPortals;
-
-    /// <summary>Cheat dev : endurance illimitee (reste au max, jamais de blocage fatigue).</summary>
-    public bool CheatUnlimitedStamina => _cheatUnlimitedStamina;
 
     private void Awake()
     {

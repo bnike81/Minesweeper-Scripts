@@ -45,11 +45,6 @@ public class EnemyStateSaver : MonoBehaviour, ISaveable
         if (_host != null) return;
         var go = new GameObject("EnemyStateSaver");
         _host = go.AddComponent<EnemyStateSaver>();
-
-        // 6m-2 BUILD FIX : hote runtime persistant (voir DeathSequence). Sans cela
-        // il est detruit au changement de scene dans le .exe, et la sauvegarde /
-        // restauration des ennemis n a plus d hote a l ecoute.
-        DontDestroyOnLoad(go);
     }
 
     private void OnEnable() => SaveSystem.Register(this);

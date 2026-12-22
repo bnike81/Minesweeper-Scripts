@@ -628,15 +628,6 @@ public class HeroLoadout : MonoBehaviour
     /// avoir encaissé un dégât). Bloqué seulement pendant une animation ou le tour ennemi.
     private bool CanSwitchNow()
     {
-        // 6m-2 : DORMANCE. Point de passage unique de TOUTE sélection d'arme/objet
-        // — touche E, touche F, clic sur l'icône (InventoryUI → SwitchWeapon) et
-        // bascule de catégorie passent tous ici. Endormi, on refuse en amont : ni
-        // changement d'icône (PublishSelectionImmediate/PublishAmmoFor viennent
-        // APRÈS ce test), ni animation rengaine/dégaine (les coroutines aussi).
-        // Même source de vérité que les autres gardes de sommeil : RestController.
-        // (Le jour du « dormant passif » par ennemi, sa condition s'ajoute ici.)
-        if (RestController.Instance != null && RestController.Instance.IsResting) return false;
-
         if (_combat != null && _combat.IsAnimating) return false;
         var hs = HeroState.Instance;
         if (hs == null || !hs.CanMove) return false;
