@@ -338,6 +338,8 @@ public class HeroState : MonoBehaviour
                 _blockTimer = 0f;
 <<<<<<< HEAD
 <<<<<<< HEAD
+<<<<<<< HEAD
+<<<<<<< HEAD
                 _lastWatchdogPos = CurrentGridPos();
                 return;
             }
@@ -366,6 +368,10 @@ public class HeroState : MonoBehaviour
             {
                 _lastWatchdogPos = pos;
                 _blockTimer = 0f;
+=======
+>>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
+=======
+>>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
 =======
 >>>>>>> parent of d0cb247 ( rafactor tiers 2 terminé et peaufinage erreur)
 =======
