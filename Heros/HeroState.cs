@@ -287,12 +287,6 @@ public class HeroState : MonoBehaviour
 
     public void ResetAll()
     {
-        // 6m-6 : ResetAll ne touche PLUS _hasAppeared (revert 6m-5). L'effacer sur chaque
-        // ResetAll etait trop large : il obligeait chaque chemin de restauration a le
-        // remettre a true, ce que le chemin « sommeil en interieur » ne faisait pas de
-        // facon fiable (restauration differee) -> heros bloque au reveil. Desormais c'est
-        // la SAUVEGARDE qui decide : RestoreState pose HasAppeared=false seulement quand
-        // la save dit « pas apparu » (branche !d.hasAppeared).
         _isMoving = false;
         _isCalculating = false;
         _isUILocked = false;
@@ -334,19 +328,6 @@ public class HeroState : MonoBehaviour
         {
             var tm = TurnManager.Instance;
             if (tm != null && tm.IsActive && !tm.IsHeroTurn)
-            {
-                _blockTimer = 0f;
-                _lastWatchdogPos = CurrentGridPos();
-                return;
-            }
-
-            // SOMMEIL : le repos au sac de couchage est un IsUILocked LEGITIME et long
-            // (RegenLoop regenere pendant plusieurs secondes). Sans cette garde, le chien
-            // de garde ferait ResetAll() au bout de 3 s de sommeil -> phase NotAppeared +
-            // _hasAppeared=false (6m-5) -> au REVEIL, CanMove est faux et le heros ne bouge
-            // plus. On ne compte donc pas le temps passe a dormir. Meme forme que la garde
-            // tour-ennemi ci-dessus.
-            if (RestController.Instance != null && RestController.Instance.IsResting)
             {
                 _blockTimer = 0f;
                 _lastWatchdogPos = CurrentGridPos();

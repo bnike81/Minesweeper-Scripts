@@ -2,6 +2,7 @@
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
+using UnityEngine.SceneManagement;
 using TMPro;
 
 /// <summary>
@@ -158,12 +159,18 @@ public class GameOverScreen : MonoBehaviour
         // L ecran s en va tout de suite ; le monde revient dessous.
         Cacher(immediat: true);
 
-        // Aucune sauvegarde (jamais repose a un feu de camp, et pas d autosave) :
-        // on repart a neuf.
-        if (!SaveSystem.HasSave(_slot))
+        // ─── TRI EN TETE : AUTOSAVE (mort sans repos) vs SAVE REPOS (feu de camp) ─────
+        // Discriminant : firstClickDone, lu sans rien restaurer. Aucune save => autosave.
+        //   AUTOSAVE   -> on relance EXACTEMENT une nouvelle partie (comme le menu) : reset
+        //                total via LoadScene(Single), en ne gardant que les squelettes des
+        //                limbes. Pas besoin de remonter en surface : le Single reload
+        //                nettoie grotte/interieur tout seul.
+        //   SAVE REPOS -> restauration exacte (plus bas), en chargeant depuis la surface.
+        bool saveRepos = SaveSystem.HasSave(_slot) && SaveSystem.PeekFirstClickDone(_slot);
+        if (!saveRepos)
         {
-            Debug.Log("<color=#AAFFFF>[GameOver]</color> Continuer -> pas de sauvegarde, nouvelle partie.");
-            GameManager.Instance?.StartNewRun();
+            Debug.Log("<color=#AAFFFF>[GameOver]</color> Continuer -> autosave : nouvelle partie complete (reset total), squelettes conserves.");
+            DemarrerNouvellePartieComplete();
             return;
         }
 
@@ -217,29 +224,7 @@ public class GameOverScreen : MonoBehaviour
 
     private void ChargerEtReprendre()
     {
-        // Type de save du slot : autosave initiale (avant le 1er clic) vs save repos
-        // (feu de camp). firstClickDone est le discriminant fiable (lu sans restaurer).
-        bool saveRepos = SaveSystem.PeekFirstClickDone(_slot);
-
-        if (!saveRepos)
-        {
-            // ─── AUTOSAVE INITIALE -> NOUVELLE PARTIE en gardant les skulls ──────────
-            // On ne restaure PAS la grille : la plupart des generateurs de monde
-            // (grottes, fermes, campements, marchands, variantes de sol...) ne se
-            // reinitialisent qu a OnRunStarted. Reconstruire l ancienne grille sans les
-            // vider laisse leurs reservations/objets de la partie morte entrer en
-            // conflit (cases vides, cotes/plateaux/grottes superposes). On repart donc
-            // d une generation FRAICHE et propre (OnRunStarted reinitialise les 15
-            // generateurs), niveau 1, point de depart — on ne conserve QUE le registre
-            // des morts (skulls / limbe), qui vit en memoire et n est pas sauvegarde.
-            var morts = DeathRegistry.Snapshot();   // AVANT OnRunStarted (qui le vide)
-            GameManager.Instance?.StartNewRun();     // OnRunStarted : reset propre + passage en Playing
-            DeathRegistry.Restore(morts);            // skulls conserves (cumul roguelite)
-            Debug.Log("<color=#AAFFFF>[GameOver]</color> Continuer -> autosave initiale : nouvelle partie, skulls conserves.");
-            return;
-        }
-
-        // ─── SAVE REPOS -> restauration EXACTE (monde + progression) ────────────────
+        // Chemin SAVE REPOS uniquement (l autosave est traitee en amont par un reset total).
         if (SaveSystem.Load(_slot))
         {
             // Load ne touche pas l etat : sans ca, le jeu resterait gele (timeScale 0).
@@ -248,8 +233,29 @@ public class GameOverScreen : MonoBehaviour
             return;
         }
 
-        Debug.Log("<color=#AAFFFF>[GameOver]</color> Continuer -> echec du chargement, nouvelle partie.");
-        GameManager.Instance?.StartNewRun();
+        Debug.Log("<color=#AAFFFF>[GameOver]</color> Continuer -> echec du chargement, nouvelle partie complete.");
+        DemarrerNouvellePartieComplete();
+    }
+
+    // Relance EXACTEMENT une nouvelle partie, comme le bouton « Nouvelle partie » du menu
+    // (AventureBootstrap.ChargerDemande = false + LoadScene Single de la scene Aventure),
+    // en PRESERVANT les squelettes des limbes : PreserveOnce fait sauter le Vider() du
+    // prochain OnRunStarted, et DeathRegistry etant statique il survit au LoadScene.
+    private void DemarrerNouvellePartieComplete()
+    {
+        DeathRegistry.PreserveOnce();
+        AventureBootstrap.ChargerDemande = false;
+
+        string scene = AventureBootstrap.SceneName;
+        if (string.IsNullOrEmpty(scene))
+        {
+            // Filet : si le nom de scene n a pas ete capte (ne devrait pas arriver),
+            // repli sur StartNewRun pour ne pas bloquer le joueur.
+            Debug.LogWarning("<color=#FF8800>[GameOver]</color> Scene Aventure inconnue — repli StartNewRun.");
+            GameManager.Instance?.StartNewRun();
+            return;
+        }
+        SceneManager.LoadScene(scene, LoadSceneMode.Single);
     }
 
     // =========================================================================

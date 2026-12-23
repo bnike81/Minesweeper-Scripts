@@ -138,7 +138,7 @@ public class SaveSystem : MonoBehaviour
 
     /// <summary>
     /// Lit UNIQUEMENT le type de save sans rien restaurer : renvoie le firstClickDone
-    /// du monde (world.grid). false = autosave initiale (avant le premier clic),
+    /// du monde (world.grid). false = autosave (mort sans repos, avant le premier clic),
     /// true = save repos / manuelle. Renvoie `defaut` si le fichier ou le champ manque.
     /// Sert au « Continuer » pour choisir entre nouvelle partie (autosave) et
     /// restauration exacte (repos), sans lancer tout le pipeline de Load.

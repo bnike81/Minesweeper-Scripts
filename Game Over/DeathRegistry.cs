@@ -66,31 +66,27 @@ public static class DeathRegistry
         return false;
     }
 
-    /// <summary>Nouvelle partie : on oublie tout.</summary>
+    private static bool _preserveOnce;
+
+    /// <summary>
+    /// Demande que le PROCHAIN Vider() soit ignore (une seule fois). Pose avant un
+    /// « Continuer » depuis l autosave : la nouvelle partie recharge la scene et publie
+    /// OnRunStarted -> Vider(), mais on veut CONSERVER les squelettes des limbes. Le flag
+    /// est statique : il survit au LoadScene(Single).
+    /// </summary>
+    public static void PreserveOnce() => _preserveOnce = true;
+
+    /// <summary>Nouvelle partie : on oublie tout — sauf si PreserveOnce() a ete demande.</summary>
     public static void Vider()
     {
+        if (_preserveOnce)
+        {
+            _preserveOnce = false;
+            Debug.Log($"<color=#AAFFFF>[Morts]</color> Vider ignore (PreserveOnce) — {_morts.Count} squelette(s) conserve(s).");
+            return;
+        }
         if (_morts.Count == 0) return;
         Debug.Log($"<color=#AAFFFF>[Morts]</color> Registre vide ({_morts.Count} oubliee(s)).");
         _morts.Clear();
-    }
-
-    /// <summary>
-    /// Copie des morts courantes. Sert a PRESERVER les skulls au travers d un reset
-    /// (le « Continuer » depuis l autosave initiale repart en nouvelle partie, ce qui
-    /// publie OnRunStarted -> Vider() ; on capture avant, on restaure apres).
-    /// </summary>
-    public static List<Mort> Snapshot() => new List<Mort>(_morts);
-
-    /// <summary>
-    /// Remplace le registre par la liste fournie (preservation au continue). Les
-    /// skulls reapparaitront a la prochaine mort — cumul des morts a travers les runs.
-    /// </summary>
-    public static void Restore(IReadOnlyList<Mort> morts)
-    {
-        _morts.Clear();
-        if (morts != null)
-            for (int i = 0; i < morts.Count; i++)
-                _morts.Add(morts[i]);
-        Debug.Log($"<color=#AAFFFF>[Morts]</color> Registre restaure ({_morts.Count} conservee(s)).");
     }
 }

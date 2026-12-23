@@ -15,7 +15,7 @@ using System.Collections.Generic;
 ///   SpawnOneCellView, SpawnCellViews, UpdateCellView, RefreshTreeColumn,
 ///   RefreshAllCellViews, ClearVisuals, _cellViews[,], _cellPrefab, _biomeDatabase
 ///
-public partial class GridManager : MonoBehaviour, IGridContext, ISaveable
+public class GridManager : MonoBehaviour, IGridContext, ISaveable
 {
     // ─── Singleton ────────────────────────────────────────────────────────────
     public static GridManager Instance { get; private set; }
@@ -326,7 +326,12 @@ public partial class GridManager : MonoBehaviour, IGridContext, ISaveable
             ? new System.Random(_randomSeed)
             : new System.Random();
 
-        int maxLevel = 10;
+        // DOIT correspondre a PlayerStats._maxLevel (Inspector) : ce tableau de donnees
+        // _grid est dimensionne une fois pour la hauteur MAX (tous niveaux). Si ce
+        // nombre est plus petit que le niveau max reel, les rangees des niveaux
+        // superieurs deborderaient _grid. (Les vues _cellViews, elles, s agrandissent
+        // a la demande cote MainGrid.)
+        int maxLevel = 15;
         int maxHeight = gm.StartGridHeight + gm.GridHeightExtensionPerLevel * maxLevel;
         _grid = new Cell[_currentWidth, maxHeight];
         // _cellViews géré par MainGrid
@@ -386,11 +391,161 @@ public partial class GridManager : MonoBehaviour, IGridContext, ISaveable
     // Buffer statique réutilisable pour les exclusions de PlaceDangers
     private static readonly HashSet<(int, int)> _excludedBuffer = new HashSet<(int, int)>();
 
+    public void PlaceDangers(int safeX, int safeY)
+    {
+        // Cases exclues : la case cliquée et ses 8 voisines
+        _excludedBuffer.Clear();
+        _excludedBuffer.Add((safeX, safeY));
+        var excludedPositions = _excludedBuffer;
+        foreach (var (dx, dy) in GetAllDirections())
+        {
+            int nx = safeX + dx, ny = safeY + dy;
+            if (MinesweeperLogic.IsInBounds(nx, ny, _currentWidth, _currentHeight))
+                excludedPositions.Add((nx, ny));
+        }
 
+        // Ajouter les cases reservees (ferme, PNJ) aux exclusions des dangers
+        foreach (var pos in _reservedCells)
+            excludedPositions.Add(pos);
 
+        float dangerRatio = _baseDangerRatio + (_currentLevel - 1) * _dangerRatioIncreasePerLevel;
+        int totalCells = _currentWidth * _currentHeight;
+        int dangerCount = Mathf.RoundToInt(totalCells * dangerRatio);
 
+        // Placer les trésors d'abord
+        int treasureCount = Mathf.RoundToInt(totalCells * _treasureRatio);
+        int trapCount = Mathf.RoundToInt(totalCells * _trapRatio);
 
+        // Construire la liste disponible UNE FOIS pour tous les placements
+        var available = GetAvailableCells(excludedPositions);
+        Shuffle(available);
+        PlaceContentFromList(treasureCount, available, PlaceTreasure);
+        PlaceContentFromList(trapCount, available, cell => cell.Content = CellContent.Trap);
+        PlaceEnemiesRandom(dangerCount, excludedPositions);
 
+        // Calcul des adjacences — obligatoire mais on évite CountTotal séparé
+        MinesweeperLogic.ComputeAllAdjacencies(_grid, _currentWidth, _currentHeight);
+
+        // Compter les dangers en même temps que l'adjacence — pas de double boucle
+        _totalDangers = 0;
+        for (int cx = 0; cx < _currentWidth; cx++)
+            for (int cy = 0; cy < _currentHeight; cy++)
+                if (_grid[cx, cy] != null && _grid[cx, cy].CountsAsAdjacentDanger)
+                    _totalDangers++;
+        _revealedSafeCount = 0;
+
+        //Debug.Log($"<color=#00FF88>[GridManager]</color> Dangers placés: {_totalDangers} ({dangerRatio:P0})");
+    }
+
+    private void PlaceEnemiesRandom(int count, HashSet<(int, int)> excluded)
+    {
+        var availableCells = GetAvailableCells(excluded);
+        Shuffle(availableCells);
+
+        // SpawnTable forêt (par défaut)
+        var spawnConfig = _spawnTable?.GetConfig(_currentLevel);
+
+        // SpawnTable plage (depuis BiomeDatabase)
+        LevelSpawnConfig beachConfig = null;
+        if (_biomeDatabase != null)
+        {
+            var beachTable = _biomeDatabase.GetEnemyTable(BiomeType.Beach);
+            if (beachTable != null)
+                beachConfig = beachTable.GetConfig(_currentLevel);
+        }
+
+        // Fallback legacy si pas de SpawnTable assignée
+        var legacyTypes = new[]
+        {
+            CellContent.Enemy_Wolf,
+            CellContent.Enemy_Wolf,
+            CellContent.Enemy_Wolf,
+            CellContent.Enemy_Bear,
+        };
+
+        int placed = 0;
+        foreach (var cell in availableCells)
+        {
+            if (placed >= count) break;
+            if (cell.Content != CellContent.Empty) continue;
+
+            // Choisir la SpawnTable selon le biome de la case
+            var config = (cell.Biome == BiomeType.Beach && beachConfig != null)
+                ? beachConfig : spawnConfig;
+
+            CellContent type;
+            // Chantier ④ 4e : on tire l ENTREE, pour recuperer aussi l identifiant
+            // texte. Sans lui, un ennemi en CellContent.Enemy serait indistinguable
+            // de tous les autres.
+            string rolledId = null;
+
+            if (config != null)
+            {
+                int attempts = 0;
+                SpawnEntry entry;
+                do
+                {
+                    entry = config.RollEntry();
+                    type = entry != null ? entry.content : CellContent.Enemy_Wolf;
+                    attempts++;
+                } while (type == CellContent.Trap && attempts < 10);
+
+                if (type == CellContent.Trap)
+                {
+                    type = CellContent.Enemy_Wolf;
+                    entry = null;               // le repli n est pas l entree tiree
+                }
+
+                rolledId = entry != null ? entry.enemyId : null;
+            }
+            else
+            {
+                type = legacyTypes[_rng.Next(legacyTypes.Length)];
+            }
+
+            // Content AVANT EnemyId : affecter Content efface EnemyId (cf. Cell.Content).
+            cell.Content = type;
+            cell.EnemyId = rolledId;
+            placed++;
+        }
+
+        if (spawnConfig == null)
+            Debug.LogWarning("[GridManager] Aucune EnemySpawnTable assignée — fallback");
+    }
+
+    private void PlaceContentRandom(int count, HashSet<(int, int)> excluded, System.Action<Cell> placer)
+    {
+        var available = GetAvailableCells(excluded);
+        Shuffle(available);
+        PlaceContentFromList(count, available, placer);
+    }
+
+    private void PlaceContentFromList(int count, System.Collections.Generic.List<Cell> available,
+        System.Action<Cell> placer)
+    {
+        int placed = 0;
+        foreach (var cell in available)
+        {
+            if (placed >= count) break;
+            if (cell.Content != CellContent.Empty) continue;
+            placer(cell);
+            placed++;
+        }
+    }
+
+    private static readonly CellContent[] _treasureTypes =
+    {
+        CellContent.Treasure_Campfire,
+        CellContent.Treasure_Campfire,
+        CellContent.Treasure_Flower,
+        CellContent.Treasure_Chest,
+        CellContent.Treasure_Scroll
+    };
+
+    private void PlaceTreasure(Cell cell)
+    {
+        cell.Content = _treasureTypes[_rng.Next(_treasureTypes.Length)];
+    }
 
     // ─── Révélation d'une case ────────────────────────────────────────────────
     public RevealResult RevealCell(int x, int y)
@@ -572,6 +727,58 @@ public partial class GridManager : MonoBehaviour, IGridContext, ISaveable
         MainGrid.Instance?.StartSpawning(oldHeight, _currentHeight, false, newLevel);
     }
 
+    private void PlaceEnemiesInRange(int yStart, int yEnd, HashSet<(int, int)> excluded)
+    {
+        // Ajouter les cases reservees (ferme, PNJ) aux exclusions des dangers
+        foreach (var pos in _reservedCells)
+            excluded.Add(pos);
+
+        float dangerRatio = _baseDangerRatio + (_currentLevel - 1) * _dangerRatioIncreasePerLevel;
+        int cellCount = _currentWidth * (yEnd - yStart);
+        int dangerCount = Mathf.RoundToInt(cellCount * dangerRatio);
+
+        _availableCellsBuffer.Clear();
+        var available = _availableCellsBuffer;
+        for (int x = 0; x < _currentWidth; x++)
+            for (int y = yStart; y < yEnd; y++)
+                if (!excluded.Contains((x, y))) available.Add(_grid[x, y]);
+
+        var spawnConfig = _spawnTable?.GetConfig(_currentLevel);
+        var legacyTypes = new[] { CellContent.Enemy_Wolf };
+
+        Shuffle(available);
+        int placed = 0;
+        foreach (var cell in available)
+        {
+            if (placed >= dangerCount) break;
+            if (cell.Content != CellContent.Empty) continue;
+
+            CellContent type;
+            string rolledId = null;         // chantier ④ 4e, cf. l autre site de tirage
+
+            if (spawnConfig != null)
+            {
+                int attempts = 0;
+                SpawnEntry entry;
+                do
+                {
+                    entry = spawnConfig.RollEntry();
+                    type = entry != null ? entry.content : CellContent.Enemy_Wolf;
+                    attempts++;
+                }
+                while (type == CellContent.Trap && attempts < 10);
+
+                if (type == CellContent.Trap) { type = CellContent.Enemy_Wolf; entry = null; }
+                rolledId = entry != null ? entry.enemyId : null;
+            }
+            else
+                type = legacyTypes[_rng.Next(legacyTypes.Length)];
+
+            cell.Content = type;            // AVANT EnemyId (cf. Cell.Content)
+            cell.EnemyId = rolledId;
+            placed++;
+        }
+    }
 
     // ─── Visuals ──────────────────────────────────────────────────────────────
     // ─── Spawn étalé via Update — Queue pour gérer les niveaux dans l'ordre ─
@@ -667,7 +874,31 @@ public partial class GridManager : MonoBehaviour, IGridContext, ISaveable
 
     private static readonly List<Cell> _availableCellsBuffer = new List<Cell>(512);
 
+    private List<Cell> GetAvailableCells(HashSet<(int, int)> excluded)
+    {
+        _availableCellsBuffer.Clear();
+        var list = _availableCellsBuffer;
+        for (int x = 0; x < _currentWidth; x++)
+            for (int y = 0; y < _currentHeight; y++)
+            {
+                if (excluded.Contains((x, y))) continue;
+                var cell = _grid[x, y];
+                if (cell.IsMountainReserved || cell.IsCoastWater) continue;
+                list.Add(cell);
+            }
+        return list;
+    }
 
+    private void Shuffle<T>(List<T> list)
+    {
+        int n = list.Count;
+        while (n > 1)
+        {
+            n--;
+            int k = _rng.Next(n + 1);
+            (list[k], list[n]) = (list[n], list[k]);
+        }
+    }
 
     private static (int dx, int dy)[] GetAllDirections() => new[]
     {
@@ -685,6 +916,316 @@ public partial class GridManager : MonoBehaviour, IGridContext, ISaveable
             new Vector3(_currentWidth * step, _currentHeight * step, 0)
         );
     }
+
+    // =========================================================================
+    // Sauvegarde du MONDE (chantier 6b)
+    // =========================================================================
+    //
+    // ─── POURQUOI L ETAT ET PAS LA GRAINE ───
+    //
+    // Voir l en-tete de SaveSystem : 73 tirages aleatoires repartis sur 9 strategies
+    // de graine, dont deux non reproductibles. On ecrit donc le contenu REEL des cases.
+    //
+    // ─── POURQUOI DES TABLEAUX PARALLELES ───
+    //
+    // Un objet JSON par case donnerait des milliers d accolades et de noms de champs
+    // repetes. Sept tableaux a plat, un par propriete, disent la meme chose en
+    // beaucoup moins de place. L ordre est toujours x d abord puis y : index = x * height + y.
+    //
+    // ─── PAS DE TEMPETE D EVENEMENTS, ET POURQUOI ───
+    //
+    // Cell.Reveal, ForceReveal et ToggleFlag ne publient RIEN : ils posent l etat.
+    // Ce sont GridManager.RevealCell et le FloodFill qui publient OnCellsRevealed.
+    // Restaurer en ecrivant l etat des cases directement ne declenche donc aucun
+    // evenement, et le gel redoute n a pas lieu d etre. On redessine ensuite en UNE
+    // fois, par MainGrid.RefreshAllCellViews et FogOfWar.RefreshAll.
+    //
+    // ─── CE QUE 6b NE FAIT PAS ENCORE ───
+    //
+    // Seule la grille de SURFACE. Grottes, interieur et arene ont leur propre grille.
+    // Les ennemis sont recrees par les vues depuis le contenu des cases, donc a
+    // PLEINE VIE : leurs points de vie en cours sont du ressort de la 6c, comme
+    // l inventaire et les objets au sol.
+
+    /// <summary>Etat de la grille de surface, tel qu il est ecrit dans le fichier.</summary>
+    [System.Serializable]
+    public class GridSave
+    {
+        public int width;
+        public int height;
+        public int level;
+
+        // Tableaux paralleles, index = x * height + y.
+        public int[] content;            // CellContent
+        public string[] enemyId;         // identifiant texte, null pour les 11 historiques
+        public int[] state;              // CellState
+        public int[] adjacent;           // AdjacentDangerCount
+        public int[] terrain;            // TerrainType
+        public int[] biome;              // BiomeType
+        public int[] flags;              // bits : 1 montagne reservee, 2 plateau, 4 eau
+
+        // 6m-2 : le premier clic a-t-il DÉJÀ été fait (dangers placés) ? Indispensable
+        // pour la save auto initiale, prise AVANT le premier clic : sans ce champ,
+        // _firstClickDone restait à true (hérité de la partie précédente) après un
+        // « Continuer », et le clic suivant ne plaçait jamais les dangers → grille
+        // corrompue (aucun danger) et héros jamais repositionné.
+        public bool firstClickDone;
+    }
+
+    public string SaveId => "world.grid";
+
+    /// <summary>10 : le monde, apres le joueur et avant les entites qui vivent dessus.</summary>
+    public int RestoreOrder => 10;
+
+    public object CaptureState()
+    {
+        if (_grid == null) return null;      // rien a dire : grille pas encore generee
+
+        int w = _currentWidth, h = _currentHeight;
+        int n = w * h;
+
+        var d = new GridSave
+        {
+            width = w,
+            height = h,
+            level = _currentLevel,
+            content = new int[n],
+            enemyId = new string[n],
+            state = new int[n],
+            adjacent = new int[n],
+            terrain = new int[n],
+            biome = new int[n],
+            flags = new int[n],
+            firstClickDone = _firstClickDone
+        };
+
+        for (int x = 0; x < w; x++)
+            for (int y = 0; y < h; y++)
+            {
+                var c = _grid[x, y];
+                int i = x * h + y;
+                if (c == null) continue;
+
+                d.content[i] = (int)c.Content;
+                d.enemyId[i] = c.EnemyId;
+                d.state[i] = (int)c.State;
+                d.adjacent[i] = c.AdjacentDangerCount;
+                d.terrain[i] = (int)c.Terrain;
+                d.biome[i] = (int)c.Biome;
+                d.flags[i] = (c.IsMountainReserved ? 1 : 0)
+                           | (c.IsMountainPlateau ? 2 : 0)
+                           | (c.IsCoastWater ? 4 : 0);
+            }
+
+        return d;
+    }
+
+    public void RestoreState(SaveState state)
+    {
+        if (state.IsEmpty) return;          // pas de grille dans ce fichier : ne rien casser
+
+        var d = state.As<GridSave>();
+        if (d.content == null || d.width <= 0 || d.height <= 0)
+        {
+            Debug.LogWarning("[Save] world.grid : morceau vide ou illisible, grille inchangee.");
+            return;
+        }
+
+        // La grille doit exister ET avoir la bonne largeur. Le tableau est alloue a la
+        // hauteur MAXIMALE, tous niveaux confondus, donc une hauteur sauvegardee plus
+        // petite se restaure sans probleme ; une largeur differente, non — ce serait
+        // une sauvegarde faite avec une autre configuration de depart.
+        if (_grid == null)
+        {
+            Debug.LogError("[Save] world.grid : la grille n existe pas encore. Charger " +
+                           "une partie avant que le monde soit genere n est pas encore " +
+                           "gere : il faudra enchainer generation puis restauration.");
+            return;
+        }
+        if (_grid.GetLength(0) != d.width || _grid.GetLength(1) < d.height)
+        {
+            Debug.LogError($"[Save] world.grid : taille incompatible. Sauvegarde " +
+                           $"{d.width}x{d.height}, grille {_grid.GetLength(0)}x" +
+                           $"{_grid.GetLength(1)}. Chargement du monde abandonne.");
+            return;
+        }
+
+        for (int x = 0; x < d.width; x++)
+            for (int y = 0; y < d.height; y++)
+            {
+                var c = _grid[x, y];
+                if (c == null) continue;
+                int i = x * d.height + y;
+
+                c.Content = (CellContent)d.content[i];      // AVANT EnemyId (cf. Cell.Content)
+                c.EnemyId = d.enemyId != null && i < d.enemyId.Length ? d.enemyId[i] : null;
+                c.RestoreSavedState((CellState)d.state[i]);
+                c.AdjacentDangerCount = d.adjacent != null ? d.adjacent[i] : 0;
+                if (d.terrain != null) c.Terrain = (TerrainType)d.terrain[i];
+                if (d.biome != null) c.Biome = (BiomeType)d.biome[i];
+
+                int f = d.flags != null ? d.flags[i] : 0;
+                c.IsMountainReserved = (f & 1) != 0;
+                c.IsMountainPlateau = (f & 2) != 0;
+                c.IsCoastWater = (f & 4) != 0;
+            }
+
+        _currentWidth = d.width;
+        _currentHeight = d.height;
+        _currentLevel = d.level > 0 ? d.level : 1;
+
+        // 6m-2 : restaurer l'état du premier clic. Pour la save auto initiale il vaut
+        // false → le prochain clic sera bien traité comme le PREMIER (placement des
+        // dangers + publication d'OnFirstClick → le héros apparaît à la case cliquée).
+        _firstClickDone = d.firstClickDone;
+
+        // ─── Reconcilier les ennemis AVANT de redessiner ─────────────────────
+        //
+        // Voir ReconcileEnemies : on garde ceux que leur case reclame encore, on ne
+        // detruit que les autres. Fait apres l ecriture des cases, puisque c est
+        // elle qui dit qui doit rester.
+        ReconcileEnemies();
+
+        // ─── Redessiner, en UNE fois et dans cet ordre ───────────────────────
+        //
+        // Aucun evenement par case n a ete publie — c est tout l interet d ecrire
+        // l etat directement — mais ca veut dire que RIEN ne s est mis a jour tout
+        // seul. Il faut donc redessiner explicitement les quatre choses qui, en jeu
+        // normal, reagissent a une revelation :
+
+        // 0. 6m-2 : si la grille restaurée est plus courte que ce qui est affiché
+        //    (autosave niveau 1 après être monté plus haut), détruire les vues des
+        //    rangées au-dessus — sinon leur décor (sol/arbres/palmiers) reste orphelin.
+        MainGrid.Instance?.ClearViewsAtAndAbove(d.height);
+
+        // 1. les vues de case : contenu, chiffre, icone, ennemi
+        MainGrid.Instance?.RefreshAllCellViews();
+
+        // 2. la composition des arbres, qui se calcule PAR COLONNE et non par case.
+        //    Sans ca, la canopee garde les ouvertures de l etat d avant le chargement.
+        MainGrid.Instance?.RefreshAllTreeColumns();
+
+        // 3. le brouillard
+        // 6m-2 : reconstruction COMPLÈTE (pas un simple RefreshAll). Après un
+        // « Continuer », les overlays de brouillard d'avant la mort sont périmés —
+        // sans quoi des cases redevenues cachées restaient sans brouillard et leur
+        // fond « hidden ground » transparaissait (contour de la zone découverte,
+        // s'accumulant à chaque mort). RebuildFor repart de zéro pour la taille restaurée.
+        FogOfWar.Instance?.RebuildFor(d.width, d.height);
+
+        // 4. les objets de monde — maisons, campements, marchands, fermes. Leur verrou
+        //    de revelation est a sens unique en jeu ; ResyncAll le relit dans les deux
+        //    sens, sinon un objet decouvert entre la sauvegarde et le chargement
+        //    restait visible sur une case redevenue cachee.
+        int resynced = WorldObject.ResyncAll();
+
+        Debug.Log($"[Save] world.grid restaure : {d.width}x{d.height}, niveau " +
+                  $"{_currentLevel}. Vues, arbres et brouillard redessines, " +
+                  $"{resynced} objet(s) de monde realigne(s).");
+    }
+
+    /// <summary>
+    /// Aligne les ennemis en scene sur les cases restaurees : on GARDE celui que sa
+    /// case reclame encore, on detruit les autres.
+    ///
+    /// ─── LE BUG QUE CECI CORRIGE ───
+    ///
+    /// La version precedente detruisait TOUS les ennemis et comptait sur les vues
+    /// pour les recreer. Ca ne marchait que pour les ennemis deja morts, et voici
+    /// pourquoi : **Destroy est DIFFERE par Unity**. L objet n est detruit qu en fin
+    /// d image, donc pendant RefreshAllCellViews, juste apres, la vue voit encore son
+    /// « _enemyInstance != null », se garde de respawner — et l ennemi disparait pour
+    /// de bon en fin d image.
+    ///
+    /// D ou l asymetrie observee : un ennemi TUE avant le chargement avait une
+    /// reference reellement nulle, donc il revenait ; un ennemi VIVANT disparaissait.
+    ///
+    /// ─── POURQUOI RECONCILIER PLUTOT QUE RECREER ───
+    ///
+    /// Un ennemi que sa case reclame encore n a aucune raison d etre detruit puis
+    /// recree : le garder evite le probleme de la destruction differee, epargne un
+    /// cycle de destruction/instanciation par ennemi, et conserve naturellement tout
+    /// ce qu Initialize ne saurait pas remettre.
+    ///
+    /// On ne detruit donc que ceux dont la case ne veut plus : case redevenue cachee,
+    /// videe, ou qui porte maintenant un autre ennemi.
+    ///
+    /// ─── CE QUE LA 6e AVAIT MANQUE, ET QUE LA 6f CORRIGE ───
+    ///
+    /// Reconcilier ne suffisait pas : les ennemis vivants disparaissaient encore, et
+    /// leur case restait infranchissable. Deux causes, toutes deux hors d ici.
+    ///
+    /// 1. L identite ne se comparait pas. « Pas d identifiant » s ecrivait de deux
+    ///    facons — null cote ennemi (la conversion implicite depuis CellContent), ""
+    ///    cote case (SpawnEntry.enemyId, un champ texte d inspecteur n est jamais
+    ///    null). Or "" == null est faux : AUCUN ennemi issu d une table de spawn
+    ///    n etait reconnu, donc tous etaient retires. Corrige a la source, dans le
+    ///    setter de Cell.EnemyId et le constructeur d EnemyRef.
+    ///
+    /// 2. Un ennemi retire bloquait sa propre case. Les vues refusent de creer un
+    ///    doublon en balayant EnemyInstance.All — ou l ennemi detruit figurait
+    ///    encore, Destroy etant differe. D ou EnemyInstance.DespawnNow, qui quitte
+    ///    la liste immediatement, et la garde auto-reparante des vues.
+    ///
+    /// Du coup la limite que cette methode s accordait en 6e — une case qui change
+    /// de type d ennemi n aurait son nouvel occupant qu au rafraichissement suivant
+    /// — n existe plus : la vue peut recreer dans la meme image.
+    /// </summary>
+    private void ReconcileEnemies()
+    {
+        var all = EnemyInstance.All;
+        if (all == null || all.Count == 0) return;
+
+        // Copie : OnDestroy retire de la liste statique pendant qu on la parcourt.
+        var snapshot = all.ToArray();
+        int kept = 0, removed = 0;
+
+        for (int i = 0; i < snapshot.Length; i++)
+        {
+            var ei = snapshot[i];
+            if (ei == null) continue;
+
+            int x = ei.GridX, y = ei.GridY;
+            Cell c = IsInBounds(x, y) ? _grid[x, y] : null;
+
+            // La case le reclame-t-elle toujours ? Il faut qu elle porte un ennemi,
+            // qu elle soit revelee — un ennemi sur une case cachee n a rien a faire
+            // la — et que ce soit LE MEME ennemi, type et identifiant compris.
+            bool stillWanted = c != null
+                            && c.IsEnemy
+                            && c.IsRevealed
+                            && c.Content == ei.EnemyType
+                            && SameEnemyId(c.EnemyId, ei.EnemyId);
+
+            if (stillWanted) { kept++; continue; }
+
+            // 6f : DespawnNow et non Destroy. Destroy est differe a la fin de
+            // l image, donc l ennemi retire restait dans EnemyInstance.All pendant
+            // le rafraichissement des vues qui suit — et la garde anti-doublon des
+            // vues refusait de recreer quoi que ce soit sur sa case.
+            ei.DespawnNow();
+            removed++;
+        }
+
+        if (removed > 0 || kept > 0)
+            Debug.Log($"[Save] Ennemis reconcilies : {kept} conserve(s), {removed} retire(s).");
+    }
+
+    /// <summary>
+    /// Deux identifiants d ennemi designent-ils le meme ? « Aucun identifiant »
+    /// s ecrit null, et c est garanti par le setter de Cell.EnemyId et par le
+    /// constructeur d EnemyRef depuis la 6f.
+    ///
+    /// Cette comparaison reste tolerante quand meme, parce que les identifiants
+    /// viennent aussi d assets : un champ texte d inspecteur Unity vaut "" et non
+    /// null, et c est precisement cette difference qui a fait disparaitre tous les
+    /// ennemis vivants au chargement. Une comparaison « == » nue ici serait un
+    /// piege a reposer.
+    /// </summary>
+    private static bool SameEnemyId(string a, string b)
+        => string.IsNullOrWhiteSpace(a)
+            ? string.IsNullOrWhiteSpace(b)
+            : a == b;
 
 }
 

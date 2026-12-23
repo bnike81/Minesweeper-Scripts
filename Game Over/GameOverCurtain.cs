@@ -607,7 +607,12 @@ public class GameOverCurtain : MonoBehaviour
         var hg = HighGrid.Instance;
         if (hg == null) return;
         _highGridCache = hg.gameObject;
-        _highGridEtaitActif = _highGridCache.activeSelf;
+        // On memorise « actif » des qu un plateau existe (HasCells), pas seulement si le
+        // calque etait actif a l instant de la mort. Sinon une mort en CAVE — ou la surface,
+        // donc le HighGrid, est masquee par SetMainGridVisible(false) — ferait memoriser
+        // « inactif », et RestaurerHighGrid laisserait le plateau cache au retour en surface.
+        // En surface le calque etait deja actif : comportement inchange.
+        _highGridEtaitActif = _highGridCache.activeSelf || hg.HasCells;
         _highGridCache.SetActive(false);
     }
 

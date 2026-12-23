@@ -38,6 +38,19 @@ public class AventureBootstrap : MonoBehaviour
     /// </summary>
     public static bool ChargerDemande;
 
+    /// <summary>
+    /// Nom de la scene Aventure, capte a l Awake. Permet au « Continuer » depuis un game
+    /// over de relancer EXACTEMENT comme le menu (LoadScene Single de cette scene) sans
+    /// coder le nom en dur ni le cabler dans l Inspector. Statique : survit au LoadScene.
+    /// </summary>
+    public static string SceneName { get; private set; }
+
+    private void Awake()
+    {
+        // gameObject.scene.name = la scene qui porte ce bootstrap = la scene Aventure.
+        SceneName = gameObject.scene.name;
+    }
+
     [SerializeField] private bool _verbose = true;
 
     private IEnumerator Start()

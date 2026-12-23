@@ -117,6 +117,19 @@ public class HighGrid : MonoBehaviour
     // VISUELS ET FOG
     // =========================================================================
 
+    /// <summary>
+    /// Apres un « Continuer » (repos save, cas B) : le calque et ses cases persistent, mais
+    /// le GameObject a pu etre desactive par le rideau de game over et les visuels + fog ne
+    /// sont pas reconstruits (RegisterPlateau n est pas rappele quand la montagne persiste).
+    /// On force l etat actif et on reconstruit visuels + fog depuis les cases deja
+    /// enregistrees — d ou le retour du plateau ET de son fog.
+    /// </summary>
+    public void RefreshAfterReload()
+    {
+        if (!HasCells) return;
+        RebuildVisuals();
+    }
+
     private void RebuildVisuals()
     {
         // Le calque DOIT etre actif avant de (re)construire : RebuildVisuals n est
