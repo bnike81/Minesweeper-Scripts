@@ -85,15 +85,21 @@ public class EnemyIndicators : MonoBehaviour
     /// </summary>
     public IEnumerator ShowIndicator(string symbol, Color color)
     {
-        // Detruire l ancien si encore visible
+        // Detruire l ancien si encore visible (un indicateur plus recent remplace l ancien).
         if (_indicatorGO != null) Destroy(_indicatorGO);
 
         float cs = ActiveGrid.Current?.CellStep ?? GridGeometry.CellStep;
 
-        _indicatorGO = new GameObject("PerceptionIndicator");
-        _indicatorGO.transform.SetParent(transform, false);
+        // IMPORTANT (robustesse concurrence) : on travaille sur une reference LOCALE 'go'.
+        // Si un AUTRE appel a ShowIndicator demarre pendant cette animation (ex. "?" temps reel
+        // de la vigilance + "?" du tour sur le meme ennemi), il detruira CE 'go' via le Destroy
+        // ci-dessus ; on le detecte alors dans la boucle et on sort PROPREMENT au lieu de lever
+        // une NullReferenceException (qui tuait la coroutine appelante — le tour ennemi).
+        var go = new GameObject("PerceptionIndicator");
+        _indicatorGO = go;
+        go.transform.SetParent(transform, false);
 
-        var tmp = _indicatorGO.AddComponent<TMPro.TextMeshPro>();
+        var tmp = go.AddComponent<TMPro.TextMeshPro>();
         tmp.text = symbol;
         tmp.fontSize = 8f;
         tmp.alignment = TMPro.TextAlignmentOptions.Center;
@@ -102,7 +108,7 @@ public class EnemyIndicators : MonoBehaviour
         tmp.enableWordWrapping = false;
 
         // Sorting au dessus de tout
-        var mr = _indicatorGO.GetComponent<MeshRenderer>();
+        var mr = go.GetComponent<MeshRenderer>();
         if (mr != null)
         {
             mr.sortingLayerName = "CellContent";
@@ -117,6 +123,9 @@ public class EnemyIndicators : MonoBehaviour
 
         while (t < duration)
         {
+            // Detruit par un indicateur concurrent → on arrete cette animation sans crasher.
+            if (go == null || tmp == null) yield break;
+
             t += Time.deltaTime;
             float progress = t / duration;
 
@@ -141,7 +150,7 @@ public class EnemyIndicators : MonoBehaviour
                 tmp.color = new Color(color.r, color.g, color.b, 1f - sub);
             }
 
-            _indicatorGO.transform.localPosition = new Vector3(0f, bounce, -0.1f);
+            go.transform.localPosition = new Vector3(0f, bounce, -0.1f);
 
             // Scale pop
             float scale = progress < 0.15f
@@ -149,13 +158,13 @@ public class EnemyIndicators : MonoBehaviour
                 : progress < 0.3f
                     ? Mathf.Lerp(1.3f, 1f, (progress - 0.15f) / 0.15f)
                     : 1f;
-            _indicatorGO.transform.localScale = Vector3.one * scale;
+            go.transform.localScale = Vector3.one * scale;
 
             yield return null;
         }
 
-        if (_indicatorGO != null) Destroy(_indicatorGO);
-        _indicatorGO = null;
+        if (go != null) Destroy(go);
+        if (_indicatorGO == go) _indicatorGO = null;
     }
 
     private Color StartledColor()

@@ -149,6 +149,18 @@ public class ProjectileLauncher : MonoBehaviour
         // Arriv e a destination
         go.transform.position = to;
 
+        // ── Parade des FLECHES (2b ranged) ──
+        // Seules les fleches ENNEMIES (Arrow) sont parables, avec une epee une main, au bon
+        // timing (meme fenetre que la parade melee). Les JAVELOTS (Javelin) sont trop lourds
+        // → jamais parables. Les projectiles du heros ne sont pas concernes.
+        if (!hitDone && TryParry(type, from, to))
+        {
+            hitDone = true;
+            onHit?.Invoke();                                   // resolu → le tour peut finir
+            yield return StartCoroutine(DeflectArrow(go, to - from)); // devie + tombe
+            yield break;                                       // pas de degats, pas d impact normal
+        }
+
         // Infliger degats
         if (!hitDone)
         {
@@ -162,6 +174,63 @@ public class ProjectileLauncher : MonoBehaviour
             Instantiate(data.impactPrefab, to, Quaternion.identity);
 
         Destroy(go);
+    }
+
+    /// <summary>
+    /// 2b (ranged) : la fleche ennemie est-elle paree MAINTENANT ?
+    /// Arrow + epee une main + clic droit dans la fenetre de parade. Javelin JAMAIS,
+    /// projectiles du heros non concernes. Consomme la tentative seulement si tout est reuni.
+    /// </summary>
+    private bool TryParry(ProjectileType type, Vector3 from, Vector3 to)
+    {
+        if (type != ProjectileType.Arrow) return false;        // javelot / hero : non parable
+        var hc = HeroCombat.Instance;
+        if (hc == null || hc.CurrentWeapon != HeroWeapon.Sword) return false;
+        var tm = TurnManager.Instance;
+        if (tm == null || !tm.ConsumeReaction(tm.ParadeWindowSeconds)) return false;
+
+        // Reussite : anim de parade cote heros (la fleche vient de 'from').
+        hc.PlayParry(from.x > to.x);
+
+        EventBus.Publish(new OnNotification
+        {
+            Message = "Fleche paree !",
+            Type = NotificationType.Damage
+        });
+        return true;
+    }
+
+    /// <summary>
+    /// Deviation visuelle d une fleche paree : elle perd sa direction au choc de la lame,
+    /// repart vers l arriere (d ou elle venait) en tombant, avec une rotation en SENS INVERSE
+    /// de celle qu elle tenait en vol, puis disparait au sol.
+    /// </summary>
+    private IEnumerator DeflectArrow(GameObject go, Vector3 flightDir)
+    {
+        if (go == null) yield break;
+
+        Vector3 back = -flightDir.normalized;               // vers l arriere (d ou elle venait)
+        Vector3 vel = (back * 2.2f) + Vector3.up * 1.2f;    // petit rebond arriere + leger saut
+        const float gravity = 9f;
+        // Rotation en sens INVERSE du sens de vol.
+        float spin = (flightDir.x >= 0f ? -1f : 1f) * 540f;
+
+        float t = 0f;
+        float startY = go.transform.position.y;
+        while (t < 0.6f && go != null)
+        {
+            float dt = Time.deltaTime;
+            t += dt;
+            vel += Vector3.down * gravity * dt;
+            var p = go.transform.position + vel * dt;
+            p.z = -0.5f;
+            go.transform.position = p;
+            go.transform.Rotate(0f, 0f, spin * dt);
+
+            if (p.y < startY - 1.2f) break;                 // arret approximatif au sol
+            yield return null;
+        }
+        if (go != null) Destroy(go);
     }
 
     private void ApplyDamage(int damage)

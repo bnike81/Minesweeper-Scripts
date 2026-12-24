@@ -386,9 +386,9 @@ public class StageEditorWindow : EditorWindow
 
     private static BiomeType BiomePopup(BiomeType v)
     {
-        var opts = new[] { BiomeType.Forest, BiomeType.Beach, BiomeType.Cave };
+        var opts = new[] { BiomeType.Forest, BiomeType.Beach, BiomeType.Cave, BiomeType.FirForest };
         int idx = Mathf.Max(0, System.Array.IndexOf(opts, v));
-        idx = EditorGUILayout.Popup(idx, new[] { "Forêt", "Plage", "Grotte" }, GUILayout.Width(120));
+        idx = EditorGUILayout.Popup(idx, new[] { "Forêt", "Plage", "Grotte", "Forêt sapin" }, GUILayout.Width(120));
         return opts[idx];
     }
 
@@ -694,6 +694,8 @@ public class StageEditorWindow : EditorWindow
                 return c.hidden ? new Color(0.46f, 0.60f, 0.30f) : new Color(0.90f, 0.82f, 0.58f);
             case BiomeType.Cave:
                 return c.hidden ? new Color(0.22f, 0.22f, 0.26f) : new Color(0.42f, 0.42f, 0.46f);
+            case BiomeType.FirForest:
+                return c.hidden ? new Color(0.10f, 0.26f, 0.20f) : new Color(0.34f, 0.58f, 0.40f);
             default: // Forest
                 return c.hidden ? new Color(0.13f, 0.32f, 0.16f) : new Color(0.40f, 0.70f, 0.35f);
         }

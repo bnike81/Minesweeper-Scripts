@@ -1,6 +1,33 @@
 ﻿using UnityEngine;
+using UnityEngine.InputSystem;
 using System.Collections;
 using System.Collections.Generic;
+
+// =============================================================================
+// Niveau de menace de combat — pilote la jauge ThreatIndicatorUI (bas-centre).
+// Défini ici (et non dans un fichier séparé ni dans EventBus.cs) pour garantir
+// qu'il est compilé avec le reste d'Assembly-CSharp, en namespace global comme
+// les autres events (OnRunStarted, OnHeroActionComplete...).
+//
+// Du plus calme au plus dangereux (la barre rétrécit quand le danger monte) :
+//   Sur        (blanc)  — hors combat / combat terminé, aucun ennemi ne perçoit
+//   TourJoueur (bleu)   — combat engagé, c'est le tour du héros
+//   Repere     (orange) — DÉTECTION : un ennemi vient de percevoir le héros
+//   TourEnnemi (rouge)  — tour ennemi (toute sa durée)
+// =============================================================================
+public enum CombatThreatLevel
+{
+    Sur,
+    TourJoueur,
+    Repere,
+    TourEnnemi
+}
+
+/// <summary>Publié par le TurnManager quand le niveau de menace change.</summary>
+public struct OnThreatLevelChanged
+{
+    public CombatThreatLevel Level;
+}
 
 /// <summary>
 /// TurnManager v13 FINAL — Cycle tour par tour STRICT + Watchdog Global.
@@ -53,6 +80,148 @@ public class TurnManager : MonoBehaviour
 
     private TurnState _state = TurnState.Inactive;
     public TurnState State => _state;
+
+    // ── Niveau de menace (pilote la jauge ThreatIndicatorUI) ──────────────────────
+    private CombatThreatLevel _threat = CombatThreatLevel.Sur;
+    public CombatThreatLevel ThreatLevel => _threat;
+
+    private void SetThreat(CombatThreatLevel lvl)
+    {
+        if (_threat == lvl) return;
+        _threat = lvl;
+        EventBus.Publish(new OnThreatLevelChanged { Level = lvl });
+    }
+
+    // ── P1 : VIGILANCE TEMPS RÉEL (perception par case) ───────────────────────────
+    // Couche vigilance : l'ensemble des ennemis qui perçoivent le héros À L'INSTANT est
+    // recalculé à CHAQUE case traversée (OnHeroCellChanged) et à chaque changement de
+    // tour (SetState). Il pilote la COULEUR de l'indicateur en temps réel. Les ACTIONS
+    // ennemies (déplacement + attaque) restent, elles, dans le tour ennemi (couche action).
+    private readonly List<EnemyInstance> _perceiving = new List<EnemyInstance>();
+    private readonly List<EnemyInstance> _perceivingTmp = new List<EnemyInstance>();
+
+    // Ennemis que la VIGILANCE a déjà alertés en temps réel (à l'entrée dans leur radius).
+    // Le tour (intro + EnemyTurnSequence) consulte ce set pour NE PAS rejouer leur "!".
+    // Retiré à la sortie de vue, vidé en fin de combat. Distinct de _introducedEnemies
+    // (qui, lui, sert aussi au scan des nouveaux ennemis — ne pas le pré-remplir).
+    private readonly HashSet<EnemyInstance> _vigilanceAlerted = new HashSet<EnemyInstance>();
+
+    /// <summary>Au moins un ennemi perçoit le héros à l'instant ? (utile aussi pour la stamina)</summary>
+    public bool HeroPerceived => _perceiving.Count > 0;
+
+    /// <summary>Cet ennemi perçoit-il le héros à l'instant ? (lu par l'intro pour ne pas
+    /// rejouer le "!" déjà montré par la vigilance temps réel.)</summary>
+    public bool IsPerceiving(EnemyInstance ei) => ei != null && _perceiving.Contains(ei);
+
+    /// <summary>Appelé par HeroController.SetGridPosition à CHAQUE case traversée.
+    /// fireIndicators = true : c'est un DÉPLACEMENT du héros → on émet "!" / "?" + alerte.</summary>
+    public void OnHeroCellChanged()
+    {
+        RefreshPerception(fireIndicators: true);
+        ApplyThreatColor();
+    }
+
+    /// Recalcule l'ensemble des ennemis qui perçoivent le héros MAINTENANT (même logique
+    /// que RefreshActiveEnemies, mais indépendante du tour). Si fireIndicators, émet en TEMPS
+    /// RÉEL le "!" + pose d'alerte (ennemi qui vient de te voir) et le "?" (qui vient de te
+    /// perdre) — réservé au déplacement du héros, pas aux transitions de tour.
+    private void RefreshPerception(bool fireIndicators)
+    {
+        _perceivingTmp.Clear();
+        var hero = HeroController.Instance;
+        bool hidden = StatusHolder.HeroIsHidden;   // dissimulé (fumigène) → personne ne le voit
+        if (hero != null && !hidden)
+        {
+            var hp = hero.GridPosition;
+            foreach (var ei in EnemyInstance.All)
+            {
+                if (ei == null || ei.IsDead || !ei.gameObject.activeInHierarchy) continue;
+                var data = EnemyStats.DataOf(ei.Enemy);
+                if (data == null) continue;
+                if (data.behavior != EnemyBehaviorType.Melee
+                    && data.behavior != EnemyBehaviorType.Ranged
+                    && data.behavior != EnemyBehaviorType.FlyingMelee) continue;
+                if (data.behavior != EnemyBehaviorType.FlyingMelee && !IsEnemyCellRevealed(ei)) continue;
+                if (!EnemyBehaviour.InPerception(data.behavior,
+                        hp.x - ei.GridX, hp.y - ei.GridY, data.perceptionRadius)) continue;
+                _perceivingTmp.Add(ei);
+            }
+        }
+
+        if (fireIndicators)
+        {
+            // Entrées : dans le nouvel ensemble, pas dans l'ancien → bulle "!" (UI pure).
+            // On note l'ennemi « alerté par la vigilance » pour que le tour ne redouble pas la bulle.
+            // IMPORTANT : on NE lance PAS la POSE d'alerte ici (animation de l'ennemi) — la jouer en
+            // temps réel pendant le déplacement entrait en conflit avec l'animation de combat de
+            // l'ennemi à son tour (attaque avalée). La pose reste jouée au tour de l'ennemi.
+            foreach (var ei in _perceivingTmp)
+            {
+                if (ei == null || _perceiving.Contains(ei)) continue;
+                _vigilanceAlerted.Add(ei);
+                ei.GetComponent<EnemyIndicators>()?.ShowAlert();   // "!" (bulle seule)
+            }
+            // Sorties : dans l'ancien, plus dans le nouveau → "?" (et on ré-arme l'alerte).
+            foreach (var ei in _perceiving)
+            {
+                if (ei == null || _perceivingTmp.Contains(ei)) continue;
+                _vigilanceAlerted.Remove(ei);
+                ei.GetComponent<EnemyIndicators>()?.ShowLost();
+            }
+        }
+
+        _perceiving.Clear();
+        _perceiving.AddRange(_perceivingTmp);
+    }
+
+    /// Recalcule la couleur de l'indicateur à partir de (état de tour) + (perception temps réel).
+    /// Priorité : rouge = tour ennemi ; BLEU = ton tour (prioritaire, même si repéré) ;
+    /// orange = repéré HORS d'un tour actif (détection pendant l'exploration) ; blanc = sûr.
+    private void ApplyThreatColor()
+    {
+        CombatThreatLevel lvl;
+        if (_state == TurnState.EnemyTurn) lvl = CombatThreatLevel.TourEnnemi; // rouge : tour ennemi
+        else if (_state == TurnState.HeroTurn) lvl = CombatThreatLevel.TourJoueur; // bleu : TON TOUR (prioritaire)
+        else if (_perceiving.Count > 0) lvl = CombatThreatLevel.Repere;     // orange : repéré hors tour (détection)
+        else lvl = CombatThreatLevel.Sur;        // blanc : sûr
+        SetThreat(lvl);
+    }
+
+    /// Recalcul « silencieux » (transitions de tour) : met à jour la perception + la couleur
+    /// SANS émettre de "!"/"?" (réservés au déplacement du héros).
+    private void RecomputeThreat()
+    {
+        RefreshPerception(fireIndicators: false);
+        ApplyThreatColor();
+    }
+
+    // ── Réaction parade / esquive (V1) ───────────────────────────────────────────
+    // Le clic droit est capté GLOBALEMENT pendant le tour ennemi (Update) et
+    // horodaté. À l'impact, EnemyInstance.EnemyAttack() appelle ConsumeReaction() :
+    // réussite si le clic a eu lieu dans la fenêtre juste avant le coup.
+    // Sous-étape 2a : capture + fenêtre + log seulement (aucun effet sur les dégâts).
+    [Header("=== Réaction parade/esquive ===")]
+    [Tooltip("Fenêtre (s) avant l'impact pour PARER (arme mêlée).")]
+    [SerializeField] private float _paradeWindowSeconds = 0.35f;
+    [Tooltip("Fenêtre (s) avant l'impact pour ESQUIVER (arc). Timing distinct de la parade.")]
+    [SerializeField] private float _esquiveWindowSeconds = 0.45f;
+    private float _lastReactionClickTime = -999f;
+
+    public float ParadeWindowSeconds => _paradeWindowSeconds;
+    public float EsquiveWindowSeconds => _esquiveWindowSeconds;
+
+    /// <summary>
+    /// Appelé par EnemyInstance.EnemyAttack() à l'instant d'impact, avec la fenêtre
+    /// correspondant à l'arme en main (parade ou esquive). Renvoie true si le joueur a
+    /// cliqué droit dans cette fenêtre juste avant. Consomme la tentative (une par attaque).
+    /// </summary>
+    public bool ConsumeReaction(float windowSeconds)
+    {
+        bool ok = (_state == TurnState.EnemyTurn)
+                  && (Time.time - _lastReactionClickTime) <= windowSeconds;
+        _lastReactionClickTime = -999f; // une tentative par attaque
+        return ok;
+    }
     public bool IsActive => _state != TurnState.Inactive;
     public bool IsHeroTurn => _state == TurnState.HeroTurn;
 
@@ -100,6 +269,17 @@ public class TurnManager : MonoBehaviour
 
     private void Update()
     {
+        // Capture du clic droit de REACTION pendant le tour ennemi (parade/esquive).
+        // On mémorise seulement l'instant du clic ; l'impact (EnemyAttack) décidera s'il
+        // tombe dans la fenêtre. Clic droit = réaction, JAMAIS drapeau pendant le combat
+        // (le drapeau est gated côté CellViewBase par le ThreatLevel).
+        if (_state == TurnState.EnemyTurn)
+        {
+            var mouse = Mouse.current;
+            if (mouse != null && mouse.rightButton.wasPressedThisFrame)
+                _lastReactionClickTime = Time.time;
+        }
+
         // Pas de watchdog pendant EnemyTurn (le hero DOIT etre locked)
         if (_state == TurnState.EnemyTurn) return;
 
@@ -276,6 +456,10 @@ public class TurnManager : MonoBehaviour
         Log("Combat active — " + _activeEnemies.Count + " ennemi(s)"
             + (enemyTurnFirst ? " (ennemis d abord)" : ""));
 
+        // P1 : la couleur découle de la perception temps réel (le héros est forcément perçu
+        // ici, puisque le combat s'active). RecomputeThreat → orange si vu.
+        RecomputeThreat();
+
         _previousActive.Clear();
         foreach (var ei in _activeEnemies)
             if (ei != null && !ei.IsDead) _previousActive.Add(ei);
@@ -296,7 +480,11 @@ public class TurnManager : MonoBehaviour
                 _introducedEnemies.Add(ei);
 
                 var co = new List<Coroutine>();
-                co.Add(StartCoroutine(beh.ShowIntroIndicatorAndWait()));
+                // P1b : si la vigilance a déjà montré la bulle "!" (à l'entrée du radius), on ne
+                // la redouble pas ici — mais on JOUE quand même la pose d'alerte au tour (elle ne
+                // peut pas être jouée en temps réel sans casser l'animation de combat).
+                if (!_vigilanceAlerted.Contains(ei))
+                    co.Add(StartCoroutine(beh.ShowIntroIndicatorAndWait()));
                 co.Add(StartCoroutine(beh.PlayAlertPose()));
                 foreach (var c in co) yield return c;
 
@@ -337,6 +525,19 @@ public class TurnManager : MonoBehaviour
 
         if (_state != TurnState.HeroTurn) return;
         if (_enemyTurnRunning) return;
+
+        // P1 : le héros a pu FUIR hors de toute perception pendant son action (déplacement +
+        // sauts regroupés en UNE action). On revérifie la perception AVANT de lancer le tour
+        // ennemi : si plus aucun ennemi ne le perçoit (hors enquête), le combat se termine →
+        // retour en mode libre (blanc), SANS tour ennemi ni verrou (plus de blocage inutile).
+        if (!HasActiveEnemy())
+        {
+            Log("Fuite reussie — plus d ennemi actif → fin de combat (pas de tour ennemi)");
+            _introducedEnemies.Clear();
+            _vigilanceAlerted.Clear();
+            SetState(TurnState.Inactive);
+            return;
+        }
 
         var hs = HeroState.Instance;
         if (hs != null) hs.BeginUILock("TurnManager.OnHeroActionDone");
@@ -453,7 +654,12 @@ public class TurnManager : MonoBehaviour
                 _introducedEnemies.Add(ei);
 
                 var alertCo = new List<Coroutine>();
-                alertCo.Add(StartCoroutine(beh.ShowIntroIndicatorAndWait()));
+                // P1b : la bulle "!" a déjà été montrée par la vigilance à l'entrée du radius →
+                // on ne la redouble pas. Mais la POSE d'alerte se joue bien ici (au tour), puis
+                // l'ennemi enchaîne son comportement — c'était la cause du « loup qui n'agit pas »
+                // (la pose lancée en temps réel bloquait l'attaque).
+                if (!_vigilanceAlerted.Contains(ei))
+                    alertCo.Add(StartCoroutine(beh.ShowIntroIndicatorAndWait()));
                 alertCo.Add(StartCoroutine(beh.PlayAlertPose()));
                 foreach (var c in alertCo) yield return c;
 
@@ -531,6 +737,7 @@ public class TurnManager : MonoBehaviour
         {
             Log("Plus d ennemi → mode libre");
             _introducedEnemies.Clear();
+            _vigilanceAlerted.Clear();
             SetState(TurnState.Inactive);
         }
         else
@@ -837,6 +1044,7 @@ public class TurnManager : MonoBehaviour
         _previousActive.Clear();
         _pendingNewEnemies.Clear();
         _introducedEnemies.Clear();
+        _vigilanceAlerted.Clear();
 
         SetState(TurnState.Inactive);
 
@@ -859,6 +1067,9 @@ public class TurnManager : MonoBehaviour
             ForceUnlockHero("entree Inactive");
             ResetWatchdog();
         }
+
+        // P1 : la couleur de l'indicateur découle de (perception temps réel) + (nouvel état).
+        RecomputeThreat();
     }
 
     // =========================================================================

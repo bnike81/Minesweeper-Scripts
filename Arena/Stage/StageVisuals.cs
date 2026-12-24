@@ -167,7 +167,8 @@ public class StageVisuals : MonoBehaviour
     private bool TryBuildRealView(Cell cell, int x, int y)
     {
         if (_biomeDb == null) return false;
-        if (cell.Biome != BiomeType.Forest && cell.Biome != BiomeType.Beach) return false;
+        if (cell.Biome != BiomeType.Forest && cell.Biome != BiomeType.Beach
+            && cell.Biome != BiomeType.FirForest) return false;
 
         var prefab = _biomeDb.GetCellPrefab(cell.Biome);
         if (prefab == null) return false;

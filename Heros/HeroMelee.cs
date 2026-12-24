@@ -76,10 +76,135 @@ public class HeroMelee : MonoBehaviour
     private void OnEnable()
     {
         EventBus.Subscribe<OnPlayerDamaged>(OnPlayerDamaged);
+        EventBus.Subscribe<OnThreatLevelChanged>(OnThreatChanged);   // C1-a
     }
     private void OnDisable()
     {
         EventBus.Unsubscribe<OnPlayerDamaged>(OnPlayerDamaged);
+        EventBus.Unsubscribe<OnThreatLevelChanged>(OnThreatChanged); // C1-a
+    }
+
+    // =========================================================================
+    // C1-a — DÉGAINE / RENGAINE AUTOMATIQUES (épée) pilotées par l'indicateur.
+    //   • Entrée en confrontation (≠ Sûr, ex. orange) + épée sélectionnée → dégaine.
+    //   • Fin de confrontation (Sûr / blanc) + épée en main → rengaine.
+    //   Action GRATUITE (ne consomme pas le tour). Arc/javelot : inchangés.
+    // =========================================================================
+
+    private Coroutine _drawSheatheCo;
+
+    private void OnThreatChanged(OnThreatLevelChanged e)
+    {
+        if (_combat == null) _combat = GetComponent<HeroCombat>();
+        if (_combat == null || _anim == null) return;
+        if (HeroState.HeroIsDead) return;
+
+        // C1 (fix traversée) : AUCUNE dégaine/rengaine pendant un DÉPLACEMENT ou un SAUT.
+        // Traverser un radius ennemi en courant ne doit rien dégainer (sinon les deux anims se
+        // superposent). La décision se prend à l'ARRIVÉE (fin de déplacement → HeroMover ;
+        // saut → HeroJump). Ici on ne réagit qu'au REPOS : combat qui se termine, ou ennemi qui
+        // s'approche/te repère sans que TU te déplaces.
+        var hs = HeroState.Instance;
+        if (hs != null && (hs.IsMoving || hs.IsJumping)) return;
+
+        if (e.Level == CombatThreatLevel.Sur)
+        {
+            // Fin de confrontation → rengaine si l'épée est en main.
+            if (_combat.IsInCombat) StartDrawSheathe(AutoSheatheSword());
+        }
+        else
+        {
+            // Repéré hors déplacement → dégaine l'épée si elle est l'arme sélectionnée et pas
+            // déjà en main. (Arc/javelot → rien.)
+            if (_combat.CurrentWeapon == HeroWeapon.Sword && !_combat.IsInCombat)
+                StartDrawSheathe(AutoDrawSword());
+        }
+    }
+
+    private void StartDrawSheathe(IEnumerator routine)
+    {
+        if (_drawSheatheCo != null) StopCoroutine(_drawSheatheCo);
+        _drawSheatheCo = StartCoroutine(routine);
+    }
+
+    /// Dégaine autonome de l'épée (sans attaque). Rend le héros "en combat", arme visible.
+    private IEnumerator AutoDrawSword()
+    {
+        _combat.SetLocked(true);
+        _combat.SetInCombat(true);
+        _anim.WeaponOut = false; // la sélection cède la main au combat
+
+        _anim.SetWeaponVisible(true);
+        Sprite[] drawBody = _anim.SwordDraw(_combat.FaceDroite);
+        Sprite[] drawWeapon = _anim.WeaponArr(_combat.FaceDroite, w => w.drawRight, w => w.drawLeft);
+        yield return StartCoroutine(_anim.PlayAnim(drawBody, drawWeapon, _anim.DrawFrameTime));
+
+        _combatIdleBody = _anim.GetLast(drawBody);
+        _combatIdleWeapon = _anim.GetLast(drawWeapon);
+        ShowIdle();
+
+        _combat.SetLocked(false);
+        _drawSheatheCo = null;
+        // Action GRATUITE : pas de NotifyActionComplete.
+    }
+
+    /// Rengaine autonome de l'épée (sans fuite). Sort du combat, arme rangée.
+    private IEnumerator AutoSheatheSword()
+    {
+        _combat.SetLocked(true);
+
+        Sprite[] sheathBody = _anim.SwordSheath(_combat.FaceDroite);
+        Sprite[] sheathWeapon = _anim.WeaponArr(_combat.FaceDroite, w => w.sheathRight, w => w.sheathLeft);
+        yield return StartCoroutine(_anim.PlayAnim(sheathBody, sheathWeapon, _anim.SheathFrameTime));
+
+        _combat.SetInCombat(false);
+        _currentEnemy = null;
+        _anim.WeaponOut = false;
+        _anim.SetWeaponVisible(false); // arme rangée
+
+        _combat.SetLocked(false);
+        HeroController.Instance?.SetIdleSprite();
+        _drawSheatheCo = null;
+        // Action GRATUITE : pas de NotifyActionComplete.
+    }
+
+    // =========================================================================
+    // C1-c — RENGAINE / DÉGAINE pour le SAUT.
+    //   Le saut (HeroJump) gère déjà le verrou/état ; ces variantes ne touchent donc
+    //   PAS SetLocked. Awaitables via onDone (le saut attend la fin avant de bondir /
+    //   après l'atterrissage).
+    // =========================================================================
+
+    public void SheatheForJump(System.Action onDone) => StartCoroutine(SheatheSwordCore(onDone));
+    public void DrawForJump(System.Action onDone) => StartCoroutine(DrawSwordCore(onDone));
+
+    private IEnumerator SheatheSwordCore(System.Action onDone)
+    {
+        Sprite[] sheathBody = _anim.SwordSheath(_combat.FaceDroite);
+        Sprite[] sheathWeapon = _anim.WeaponArr(_combat.FaceDroite, w => w.sheathRight, w => w.sheathLeft);
+        yield return StartCoroutine(_anim.PlayAnim(sheathBody, sheathWeapon, _anim.SheathFrameTime));
+
+        _combat.SetInCombat(false);
+        _currentEnemy = null;
+        _anim.WeaponOut = false;
+        _anim.SetWeaponVisible(false);
+        onDone?.Invoke();
+    }
+
+    private IEnumerator DrawSwordCore(System.Action onDone)
+    {
+        _combat.SetInCombat(true);
+        _anim.WeaponOut = false;
+        _anim.SetWeaponVisible(true);
+
+        Sprite[] drawBody = _anim.SwordDraw(_combat.FaceDroite);
+        Sprite[] drawWeapon = _anim.WeaponArr(_combat.FaceDroite, w => w.drawRight, w => w.drawLeft);
+        yield return StartCoroutine(_anim.PlayAnim(drawBody, drawWeapon, _anim.DrawFrameTime));
+
+        _combatIdleBody = _anim.GetLast(drawBody);
+        _combatIdleWeapon = _anim.GetLast(drawWeapon);
+        ShowIdle();
+        onDone?.Invoke();
     }
 
     // =========================================================================
@@ -200,6 +325,38 @@ public class HeroMelee : MonoBehaviour
     }
 
     // =========================================================================
+    // PARADE (2b) — anim corps + calque arme, puis retour a l idle de combat.
+    // Appelee via la facade HeroCombat.PlayParry() depuis EnemyInstance a l impact.
+    // Degats deja annules cote EnemyInstance ; ici c est purement visuel.
+    // =========================================================================
+
+    public void PlayParry(bool attackFromRight)
+    {
+        if (!_combat.IsInCombat) return;   // parade = arme melee sortie
+        StartCoroutine(PlayParryAnim(attackFromRight));
+    }
+
+    private IEnumerator PlayParryAnim(bool attackFromRight)
+    {
+        bool lookRight = attackFromRight;
+        _combat.SetFacing(attackFromRight);
+
+        Sprite[] body = _anim.ParryBody(lookRight);
+        Sprite[] weapon = _anim.WeaponArr(lookRight, w => w.parryRight, w => w.parryLeft);
+        _anim.SetWeaponVisible(true);
+
+        int n = body != null ? body.Length : 0;
+        for (int i = 0; i < n; i++)
+        {
+            if (HeroState.HeroIsDead) yield break;
+            _anim.SetFrame(body, weapon, i);
+            yield return new WaitForSeconds(_anim.ParryFrameTime);
+        }
+
+        ShowIdle();
+    }
+
+    // =========================================================================
     // API publique — COMBAT MELEE (appelee via la facade HeroCombat)
     // =========================================================================
 
@@ -223,10 +380,14 @@ public class HeroMelee : MonoBehaviour
 
     public void RequestFlee(System.Action onDone)
     {
-        if (!_combat.IsInCombat) { onDone?.Invoke(); return; }
-        if (_combat.IsAnimating) { StartCoroutine(WaitThenSheath(onDone)); return; }
-        StartCoroutine(SheathThenFlee(onDone));
+        // C1-b : se déplacer en combat NE rengaine plus — l'épée reste en main.
+        // La rengaine ne se fait qu'en fin de confrontation (indicateur blanc → OnThreatChanged).
+        // (WaitThenSheath / SheathThenFlee conservés pour un usage futur éventuel.)
+        onDone?.Invoke();
     }
+
+    /// <summary>C1-b : réaffiche l'idle de COMBAT (corps + arme en main) après un pas en combat.</summary>
+    public void ShowCombatIdle() => ShowIdle();
 
     // =========================================================================
     // Coroutines internes

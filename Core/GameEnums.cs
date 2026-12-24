@@ -10,7 +10,7 @@ public enum GameState
 // Type de biome
 public enum BiomeType
 {
-    None = 0, Forest = 1, Cave = 2, Beach = 3, Desert = 4, BossArena = 99
+    None = 0, Forest = 1, Cave = 2, Beach = 3, Desert = 4, FirForest = 5, BossArena = 99
 }
 
 // Contenu d'une cellule
@@ -150,6 +150,10 @@ public enum ItemID
 
     // ── Munitions ────────────────────
     Javelin = 16,
+
+    // ── Forêt de sapin ───────────────
+    Resine = 17,
+    Framboise = 18,
 }
 
 // Cote du bord de grille pour la mer

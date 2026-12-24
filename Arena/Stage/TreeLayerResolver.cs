@@ -45,10 +45,8 @@ public static class TreeLayerResolver
             if (cell.IsRevealed) continue;      // révélée = plus d arbre
             if (cell.IsCoastWater) continue;     // eau = pas d arbre
 
-            // Seuls Forêt et Plage ont des arbres / palmiers
-            bool isForest = (cell.Biome == BiomeType.Forest);
-            bool isBeach = (cell.Biome == BiomeType.Beach);
-            if (!isForest && !isBeach) continue;
+            // Biomes à arbres : Forêt, Plage (palmiers) et Forêt de Sapin.
+            if (!IsTreeBiome(cell.Biome)) continue;
 
             // Voisins verticaux. L eau de côte compte comme « révélée ».
             var below = (y > 0) ? grid.GetCell(x, y - 1) : null;
@@ -65,9 +63,12 @@ public static class TreeLayerResolver
             // Transition de canopée entre forêt et plage (arbre ↔ palmier côte à côte).
             if (type == ForestCellView.TreeLayerType.Canopy)
             {
-                var otherBiome = isForest ? BiomeType.Beach : BiomeType.Forest;
-                bool otherAbove = above != null && !above.IsRevealed && above.Biome == otherBiome;
-                bool otherBelow = below != null && !below.IsRevealed && below.Biome == otherBiome;
+                // Transition de canopée quand le voisin vertical caché est un arbre d un
+                // AUTRE biome (forêt↔plage, sapin↔forêt, sapin↔plage).
+                bool otherAbove = above != null && !above.IsRevealed
+                    && IsTreeBiome(above.Biome) && above.Biome != cell.Biome;
+                bool otherBelow = below != null && !below.IsRevealed
+                    && IsTreeBiome(below.Biome) && below.Biome != cell.Biome;
 
                 if (otherAbove) tree.SetCanopyTransition(true, isAbove: true);
                 else if (otherBelow) tree.SetCanopyTransition(true, isAbove: false);
@@ -75,4 +76,8 @@ public static class TreeLayerResolver
             }
         }
     }
+
+    /// <summary>Biomes dont les cases cachées portent un arbre / palmier / sapin.</summary>
+    private static bool IsTreeBiome(BiomeType b) =>
+        b == BiomeType.Forest || b == BiomeType.Beach || b == BiomeType.FirForest;
 }

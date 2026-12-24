@@ -30,6 +30,9 @@ public class LootSystem : MonoBehaviour, ISaveable
     [Tooltip("Table de loot pour les cases Beach")]
     [SerializeField] private LootTable _beachLootTable;
 
+    [Tooltip("Table de loot pour les cases FirForest (îlot sapin : branche, résine, framboise)")]
+    [SerializeField] private LootTable _firLootTable;
+
     /// <summary>Retourne la LootTable correspondant au biome de la case.</summary>
     private LootTable GetTableForBiome(BiomeType biome)
     {
@@ -38,6 +41,7 @@ public class LootSystem : MonoBehaviour, ISaveable
             BiomeType.Forest => _forestLootTable,
             BiomeType.Cave => _caveLootTable,
             BiomeType.Beach => _beachLootTable,
+            BiomeType.FirForest => _firLootTable,
             _ => _forestLootTable   // fallback forêt
         };
     }

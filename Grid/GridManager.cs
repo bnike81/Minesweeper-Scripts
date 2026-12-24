@@ -256,22 +256,34 @@ public class GridManager : MonoBehaviour, IGridContext, ISaveable
     {
         if (_isExtending) yield break;
         _isExtending = true;
-        for (int lvl = fromLevel; lvl <= toLevel; lvl++)
+        try
         {
-            yield return null;
-            ExtendGrid(lvl);
-            int waitFrames = 0;
-            while (MainGrid.Instance?.IsSpawning == true)
-            { yield return null; waitFrames++; }
-            var fog = FogOfWar.Instance;
-            if (fog != null)
+            for (int lvl = fromLevel; lvl <= toLevel; lvl++)
             {
-                waitFrames = 0;
-                while (fog.IsBuilding)
-                { yield return null; waitFrames++; }
+                yield return null;
+                ExtendGrid(lvl);
+                // Attentes BORNEES (~300 frames) : si un spawn/fog reste bloqué, on ne gèle
+                // PAS le déploiement — on continue vers le niveau suivant pour toujours
+                // atteindre le niveau max.
+                int guard = 0;
+                while (MainGrid.Instance?.IsSpawning == true && guard++ < 300)
+                    yield return null;
+                var fog = FogOfWar.Instance;
+                if (fog != null)
+                {
+                    guard = 0;
+                    while (fog.IsBuilding && guard++ < 300)
+                        yield return null;
+                }
             }
         }
-        _isExtending = false;
+        finally
+        {
+            // GARANTIE : _isExtending toujours relâché, même si ExtendGrid lève une
+            // exception — sinon il restait true et tout OnLevelUp suivant était ignoré
+            // (déploiement gelé). Au prochain gain d'XP, la séquence reprend proprement.
+            _isExtending = false;
+        }
         Debug.Log("[DBG] ExtendSequence DONE");
     }
 

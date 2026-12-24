@@ -27,6 +27,8 @@ public class StageCellView : MonoBehaviour
     private static readonly Color BeachGround = new Color(0.91f, 0.83f, 0.60f);
     private static readonly Color CaveHidden = new Color(0.27f, 0.23f, 0.33f);
     private static readonly Color CaveGround = new Color(0.52f, 0.48f, 0.44f);
+    private static readonly Color FirHidden = new Color(0.10f, 0.26f, 0.20f);
+    private static readonly Color FirGround = new Color(0.34f, 0.58f, 0.40f);
 
     // Couleurs classiques des chiffres du d�mineur (1 � 8)
     private static readonly Color[] NumberColors =
@@ -108,6 +110,7 @@ public class StageCellView : MonoBehaviour
         {
             case BiomeType.Beach: return revealed ? BeachGround : BeachHidden;
             case BiomeType.Cave: return revealed ? CaveGround : CaveHidden;
+            case BiomeType.FirForest: return revealed ? FirGround : FirHidden;
             default: return revealed ? ForestGround : ForestHidden;
         }
     }

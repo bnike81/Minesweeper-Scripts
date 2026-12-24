@@ -160,45 +160,54 @@ public class FogOfWar : MonoBehaviour
     {
         if (_isBuilding) yield break;
         _isBuilding = true;
-        yield return WaitCache.EndOfFrame;
-
-        _cellStep = ActiveGrid.Current?.CellStep ?? _cellStep;
-        int stepPx = Mathf.RoundToInt(_cellStep * 16f);
-        float cellSize = ActiveGrid.Current?.CellSize ?? (_cellStep - 0.04f);
-
-        // Phase 1 : créer les overlays manquants — étalé sur plusieurs frames
-        int created = 0;
-        for (int x = 0; x < width; x++)
-            for (int y = 0; y < height; y++)
-            {
-                if (_overlays.ContainsKey((x, y))) continue;
-                var cell = ActiveGrid.Current?.GetCell(x, y);
-                if (cell != null && cell.IsMountainPlateau) continue;
-                float wx = (x * stepPx) / 16f;
-                float wy = (y * stepPx) / 16f;
-                var sr = GetOrCreateOverlay(wx, wy, cellSize);
-                _overlays[(x, y)] = sr;
-                created++;
-                if (created % _fogPerFrame == 0)
-                    yield return null;
-            }
-
-        // Phase 2 : rafraîchir les états — étalé sur plusieurs frames
-        var gm = ActiveGrid.Current;
-        if (gm != null)
+        try
         {
-            int refreshed = 0;
-            for (int x2 = 0; x2 < width; x2++)
-                for (int y2 = 0; y2 < height; y2++)
+            yield return WaitCache.EndOfFrame;
+
+            _cellStep = ActiveGrid.Current?.CellStep ?? _cellStep;
+            int stepPx = Mathf.RoundToInt(_cellStep * 16f);
+            float cellSize = ActiveGrid.Current?.CellSize ?? (_cellStep - 0.04f);
+
+            // Phase 1 : créer les overlays manquants — étalé sur plusieurs frames
+            int created = 0;
+            for (int x = 0; x < width; x++)
+                for (int y = 0; y < height; y++)
                 {
-                    UpdateCell(x2, y2, gm);
-                    refreshed++;
-                    if (refreshed % 32 == 0)
+                    if (_overlays.ContainsKey((x, y))) continue;
+                    var cell = ActiveGrid.Current?.GetCell(x, y);
+                    if (cell != null && cell.IsMountainPlateau) continue;
+                    float wx = (x * stepPx) / 16f;
+                    float wy = (y * stepPx) / 16f;
+                    var sr = GetOrCreateOverlay(wx, wy, cellSize);
+                    _overlays[(x, y)] = sr;
+                    created++;
+                    if (created % _fogPerFrame == 0)
                         yield return null;
                 }
-        }
 
-        _isBuilding = false;
+            // Phase 2 : rafraîchir les états — étalé sur plusieurs frames
+            var gm = ActiveGrid.Current;
+            if (gm != null)
+            {
+                int refreshed = 0;
+                for (int x2 = 0; x2 < width; x2++)
+                    for (int y2 = 0; y2 < height; y2++)
+                    {
+                        UpdateCell(x2, y2, gm);
+                        refreshed++;
+                        if (refreshed % 32 == 0)
+                            yield return null;
+                    }
+            }
+
+        }
+        finally
+        {
+            // GARANTIE : IsBuilding toujours relâché, même si la boucle lève une exception.
+            // Sinon il restait true À VIE → ExtendGridSequence et le spawn de la montagne #2
+            // attendaient ce fog pour toujours → déploiement gelé vers le niveau 10-11.
+            _isBuilding = false;
+        }
 
         // Si nouvelle extension arrivée pendant le build — couvrir la nouvelle zone
         if (_pendingFogWidth > width || _pendingFogHeight > height)

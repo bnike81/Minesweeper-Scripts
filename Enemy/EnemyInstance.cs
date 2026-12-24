@@ -415,6 +415,11 @@ public class EnemyInstance : MonoBehaviour,
     public int GridX => _gridX;
     public int GridY => _gridY;
     public Vector3 OriginalPos => _originalPos;
+
+    // ── Parade (2b) : posé par EnemyAttack() quand le coup est paré ; consommé par
+    //    EnemyAnimator à la FIN de l'animation d'attaque (anim NON coupée) pour jouer le recul. ──
+    private bool _parried = false;
+    public bool ConsumeParried() { bool p = _parried; _parried = false; return p; }
     public Color OriginalColor => _originalColor;
     public SpriteRenderer Sprite => _sr;
     public bool FacingRight => _wolfFacingRight;
@@ -837,6 +842,43 @@ public class EnemyInstance : MonoBehaviour,
         if (gm == null || !gm.IsPlaying) return;
         var ps = PlayerStats.Instance;
         if (ps == null || !ps.IsAlive) return;
+
+        // ─── Parade (2b-alpha) : l'ARME EN MAIN decide. Epee/dague → PARADE.
+        //     Arc/javelot → pas encore branche (2b-beta : esquive). ───
+        // A l'impact, si une arme melee est en main, on demande au TurnManager si le
+        // joueur a clique droit dans la fenetre de PARADE juste avant. Si oui : degats
+        // ANNULES (pas de flinch), on joue l'anim de parade (corps + arme), un eclat
+        // provisoire, et l'ennemi est desequilibre (il coupe son lunge et recule).
+        var tmReact = TurnManager.Instance;
+        var hcReact = HeroCombat.Instance;
+        if (tmReact != null && hcReact != null && hcReact.CurrentWeapon == HeroWeapon.Sword)
+        {
+            if (tmReact.ConsumeReaction(tmReact.ParadeWindowSeconds))
+            {
+                var heroT = HeroController.Instance;
+                bool attackFromRight = heroT != null && transform.position.x > heroT.transform.position.x;
+
+                // Dégâts annulés + anim de parade du héros. L'animation d'ATTAQUE de l'ennemi se
+                // joue jusqu'au bout (non coupée) ; le RECUL (déséquilibre) est joué par
+                // EnemyAnimator APRÈS la fin du lunge (via ConsumeParried).
+                _parried = true;
+                hcReact.PlayParry(attackFromRight);  // anim heros (corps + calque arme)
+
+                Vector3 contact = heroT != null
+                    ? (transform.position + heroT.transform.position) * 0.5f
+                    : transform.position;
+                ParrySpark.Spawn(contact);         // eclat provisoire (sans asset)
+
+                EventBus.Publish(new OnNotification
+                {
+                    Message = GetEnemyName() + " — pare !",
+                    Type = NotificationType.Damage
+                });
+
+                Debug.Log("<color=#33DDFF>[Parade]</color> REUSSIE — degats annules");
+                return;                            // <-- aucun degat applique
+            }
+        }
 
         // Degats en DEMI-COEURS (1 = 0.5 HP). Defense (en coeurs) convertie en demis.
         int dmgHalves = GetAttackHalfHearts();

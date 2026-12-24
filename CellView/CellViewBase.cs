@@ -202,7 +202,19 @@ public class CellViewBase : MonoBehaviour, IPointerClickHandler, ICellView
             gm.RevealCell(_cell.X, _cell.Y);
         }
         else if (eventData.button == PointerEventData.InputButton.Right)
+        {
+            // Drapeau autorise seulement HORS DANGER (Sur) ou pendant NOTRE tour
+            // (TourJoueur). En Repere / TourEnnemi, le clic droit est reserve a la
+            // reaction parade/esquive et ne doit PAS poser de drapeau.
+            // (En arene ou sans TurnManager : comportement d'origine conserve.)
+            var tm = TurnManager.Instance;
+            if (tm != null
+                && tm.ThreatLevel != CombatThreatLevel.Sur
+                && tm.ThreatLevel != CombatThreatLevel.TourJoueur)
+                return;
+
             gm.ToggleFlag(_cell.X, _cell.Y);
+        }
     }
 
     /// <summary>Révélation directe au clic (sans héros) autorisée ? = CHEAT dev

@@ -35,4 +35,14 @@ public class WeaponVisualSet : ScriptableObject
     [Header("Heurt armé (calque arme)")]
     public Sprite[] hitRight;
     public Sprite[] hitLeft;
+
+    [Header("Parade (calque arme) — armes mêlée uniquement")]
+    public Sprite[] parryRight;
+    public Sprite[] parryLeft;
+
+    [Header("Course (calque arme) — 4 orientations, armes mêlée")]
+    public Sprite[] runBack;   // course vers le HAUT
+    public Sprite[] runFront;  // course vers le BAS
+    public Sprite[] runRight;  // course vers la DROITE
+    public Sprite[] runLeft;   // course vers la GAUCHE
 }

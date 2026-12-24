@@ -131,7 +131,7 @@ public class CombatArena : MonoBehaviour
 
     [Header("Configs disponibles (switch runtime par touches 1-9)")]
     [Tooltip("Liste des configs accessibles par touches 1 à 9 pendant Play. " +
-             "Touche R : reset avec config active. Touche 0 : repasser aux champs locaux.")]
+             "Touche U : reset avec config active. Touche 0 : repasser aux champs locaux.")]
     public List<ArenaConfig> availableConfigs = new List<ArenaConfig>();
 
     [Tooltip("Afficher le mapping touches ↔ configs au Start.")]
@@ -193,12 +193,12 @@ public class CombatArena : MonoBehaviour
     /// Switch runtime via touches clavier.
     ///   F1-F9 : charger le stage stagePalette.stages[index-1] (favoris directs)
     ///   F10   : quitter le mode stage (arène plate)
-    ///   .     : stage SUIVANT — défile toute la palette (au-delà des 9 touches)
+    ///   M     : stage SUIVANT — défile toute la palette (au-delà des 9 touches)
     ///   1-9   : charger la config availableConfigs[index-1] (favoris directs)
     ///           (en mode stage : ses ennemis remplacent ceux du stage)
-    ///   ,     : config SUIVANTE — défile toute la liste availableConfigs
+    ///   P     : config SUIVANTE — défile toute la liste availableConfigs
     ///   0     : arène plate → champs locaux ; mode stage → ennemis peints du stage
-    ///   R     : reset avec le stage / la config actifs
+    ///   U     : reset avec le stage / la config actifs
     /// </summary>
     private void Update()
     {
@@ -238,8 +238,8 @@ public class CombatArena : MonoBehaviour
             return;
         }
 
-        // Touche . → stage SUIVANT (défile toute la palette)
-        if (kb[Key.Period].wasPressedThisFrame)
+        // Touche M → stage SUIVANT (défile toute la palette)
+        if (kb[Key.M].wasPressedThisFrame)
         {
             CycleStage(+1);
             return;
@@ -267,8 +267,8 @@ public class CombatArena : MonoBehaviour
             }
         }
 
-        // Touche , → config SUIVANTE (défile toute la liste)
-        if (kb[Key.Comma].wasPressedThisFrame)
+        // Touche P → config SUIVANTE (défile toute la liste)
+        if (kb[Key.P].wasPressedThisFrame)
         {
             CycleConfig(+1);
             return;
@@ -285,8 +285,8 @@ public class CombatArena : MonoBehaviour
             return;
         }
 
-        // Touche R → reset avec la config active
-        if (kb[Key.R].wasPressedThisFrame)
+        // Touche U → reset avec la config active
+        if (kb[Key.U].wasPressedThisFrame)
         {
             Debug.Log("<color=#FFDD44>[CombatArena]</color> Reset arena");
             ResetArena();
@@ -367,8 +367,8 @@ public class CombatArena : MonoBehaviour
                 sb.AppendLine($"  {i + 1} → (libre)");
         }
         int cfgCount = availableConfigs != null ? availableConfigs.Count : 0;
-        sb.AppendLine($"  , → config suivante (défile les {cfgCount} configs)");
-        sb.AppendLine("  R → reset avec config active");
+        sb.AppendLine($"  P → config suivante (défile les {cfgCount} configs)");
+        sb.AppendLine("  U → reset avec config active");
         for (int i = 0; i < _stageKeys.Length; i++)
         {
             var stage = stagePalette != null ? stagePalette.Get(i) : null;
@@ -376,7 +376,7 @@ public class CombatArena : MonoBehaviour
                 sb.AppendLine($"  F{i + 1} → stage '{stage.displayName}' ({stage.width}x{stage.height})");
         }
         int stageCount = (stagePalette != null && stagePalette.stages != null) ? stagePalette.stages.Count : 0;
-        sb.AppendLine($"  . → stage suivant (défile les {stageCount} stages)");
+        sb.AppendLine($"  M → stage suivant (défile les {stageCount} stages)");
         sb.AppendLine("  F10 → arène plate (quitter le mode stage)");
         Debug.Log(sb.ToString());
     }

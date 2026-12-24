@@ -99,6 +99,13 @@ public class HeroMover : MonoBehaviour
         var cur = start;
         int i = 0;
         int safety = 0;
+
+        // C1-c (tour) : TOUT le chemin (marche + sauts) compte pour UNE SEULE action. On
+        // supprime le signal de fin d'action de chaque segment intermédiaire ; il sera émis
+        // une seule fois à l'arrivée finale (plus bas), pour que les ennemis ne jouent
+        // qu'APRÈS la destination — et pas au moment où l'on rengaine pour sauter.
+        if (_hero != null) _hero.SuppressActionComplete = true;
+
         while (i < path.Count && safety++ < 64)
         {
             // 1) Accumuler un run de pas ADJACENTS (marche).
@@ -127,6 +134,42 @@ public class HeroMover : MonoBehaviour
             _pf.BuildBlockedCache();
             yield return null;
         }
+
+        // C1 : décision dégaine/rengaine UNIQUEMENT à la DESTINATION FINALE du chemin.
+        // Pendant le déplacement, rien ne se dégaine/rengaine (une traversée de radius ne change
+        // rien). À l'arrivée, selon qu'on est perçu ou non :
+        //   • perçu + épée pas en main → DÉGAINE (on finit en confrontation, ex. destination dans
+        //     un radius, ou redégaine après un saut encore en confrontation) ;
+        //   • plus perçu + épée en main → RENGAINE (on quitte la confrontation) ;
+        //   • perçu + déjà en main → rien ; non perçu + pas en main (traversée) → rien.
+        var combatEnd = HeroCombat.Instance;
+        var tmEnd = TurnManager.Instance;
+        if (combatEnd != null && tmEnd != null && combatEnd.CurrentWeapon == HeroWeapon.Sword)
+        {
+            bool perceived = tmEnd.HeroPerceived;
+            if (perceived && !combatEnd.IsInCombat)
+            {
+                bool drawn = false;
+                combatEnd.DrawForJump(() => drawn = true);
+                float toD = 2f;
+                while (!drawn && toD > 0f) { toD -= Time.deltaTime; yield return null; }
+            }
+            else if (!perceived && combatEnd.IsInCombat)
+            {
+                bool sheathed = false;
+                combatEnd.SheatheForJump(() => sheathed = true);
+                float toS = 2f;
+                while (!sheathed && toS > 0f) { toS -= Time.deltaTime; yield return null; }
+            }
+        }
+
+        // C1-c (tour) : fin de l'action unique. On réémet le signal UNE fois, ici, à la
+        // destination finale → c'est maintenant que les ennemis prennent leur tour (jamais
+        // au milieu d'un enchaînement marche+sauts). L'ordre importe : la redégaine ci-dessus
+        // a déjà remis l'épée en main avant ce signal.
+        if (_hero != null) _hero.SuppressActionComplete = false;
+        if (TurnManager.Instance != null)
+            EventBus.Publish(new OnHeroActionComplete());
     }
 
     private int Cheby(Vector2Int d) => Mathf.Max(Mathf.Abs(d.x), Mathf.Abs(d.y));
@@ -156,7 +199,10 @@ public class HeroMover : MonoBehaviour
             {
                 _state.EndMove("MoveAlongSegments stamina epuise");
                 _anim?.ResetRun();
-                _anim?.SetIdle();
+                if (HeroCombat.Instance != null && HeroCombat.Instance.IsInCombat)
+                    HeroCombat.Instance.RestoreCombatIdle();   // C1-b : épée en main
+                else
+                    _anim?.SetIdle();
                 EventBus.Publish(new OnNotification
                 { Message = "Épuisé !", Type = NotificationType.Warning });
                 yield break;
@@ -236,7 +282,10 @@ public class HeroMover : MonoBehaviour
 
         _state.EndMove("MoveAlongSegments done");
         _anim?.ResetRun();
-        _anim?.SetIdle();
+        if (HeroCombat.Instance != null && HeroCombat.Instance.IsInCombat)
+            HeroCombat.Instance.RestoreCombatIdle();   // C1-b : épée en main
+        else
+            _anim?.SetIdle();
 
         // R1b : toute la logique d'arrivee (pieges, collecte, PNJ adjacent, signal
         // de fin d'action — qui lit _suppressActionComplete) reste au coordinateur.

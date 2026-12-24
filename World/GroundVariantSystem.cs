@@ -60,6 +60,18 @@ public class GroundVariantSystem : MonoBehaviour
     [SerializeField] private Sprite _beachShell2;
     [SerializeField] private Sprite _beachShell3;
 
+    // ── FORÊT DE SAPIN ──────────────────────────────────────────────────────────
+
+    [Header("=== Sol Sapin (4 sols, gradient distance aux sapins) ===")]
+    [Tooltip("Sol feuille — le plus proche des sapins, dispersé avec les branches")]
+    [SerializeField] private Sprite _firLeafSprite;
+    [Tooltip("Sol tassé-branche — le plus fréquent près des sapins")]
+    [SerializeField] private Sprite _firBranchSprite;
+    [Tooltip("Sol herbe haute — zone intermédiaire, vers le centre")]
+    [SerializeField] private Sprite _firTallGrassSprite;
+    [Tooltip("Sol herbe tassée — centre de la clairière, loin des sapins")]
+    [SerializeField] private Sprite _firPackedGrassSprite;
+
     // ── PARAMÈTRES FORÊT ──────────────────────────────────────────────────────
 
     [Header("=== Paramètres Forêt ===")]
@@ -114,6 +126,32 @@ public class GroundVariantSystem : MonoBehaviour
     [Tooltip("Proba sable haut dans zone intermédiaire")]
     [SerializeField, Range(0f, 1f)] private float _beachTallSandChance = 0.40f;
 
+    // ── PARAMÈTRES SAPIN ──────────────────────────────────────────────────────
+
+    [Header("=== Paramètres Sapin — bandes de distance ===")]
+    [Tooltip("Dist max (aux sapins) pour la bande « collé aux arbres » : branche + feuille")]
+    [SerializeField, Range(1, 4)] private int _firBranchBorderDist = 2;
+    [Tooltip("Dist max pour la bande « intermédiaire » : herbe haute dominante")]
+    [SerializeField, Range(2, 6)] private int _firTallGrassDist = 4;
+
+    [Header("=== Sapin — bande collée aux arbres ===")]
+    [Tooltip("Proba sol feuille (le plus proche, dispersé)")]
+    [SerializeField, Range(0f, 1f)] private float _firLeafChance = 0.30f;
+    [Tooltip("Proba sol branche (le plus fréquent près des sapins)")]
+    [SerializeField, Range(0f, 1f)] private float _firBranchChance = 0.55f;
+
+    [Header("=== Sapin — bande intermédiaire ===")]
+    [Tooltip("Proba sol feuille (presque plus)")]
+    [SerializeField, Range(0f, 1f)] private float _firMidLeafChance = 0.05f;
+    [Tooltip("Proba sol branche (encore quelques-uns)")]
+    [SerializeField, Range(0f, 1f)] private float _firMidBranchChance = 0.20f;
+    [Tooltip("Proba sol herbe haute (dominante de la bande)")]
+    [SerializeField, Range(0f, 1f)] private float _firMidTallGrassChance = 0.45f;
+
+    [Header("=== Sapin — centre ===")]
+    [Tooltip("Proba herbe haute sporadique au centre (le reste = herbe tassée)")]
+    [SerializeField, Range(0f, 1f)] private float _firCenterTallGrassChance = 0.12f;
+
     // ── ÉTAT INTERNE ──────────────────────────────────────────────────────────
 
     private System.Random _rng;
@@ -121,6 +159,7 @@ public class GroundVariantSystem : MonoBehaviour
     private readonly Dictionary<(int, int), Sprite> _forestCache = new();
     private readonly Dictionary<(int, int), Sprite> _caveCache = new();
     private readonly Dictionary<(int, int), Sprite> _beachCache = new();
+    private readonly Dictionary<(int, int), Sprite> _firCache = new();
 
     private void Awake()
     {
@@ -139,6 +178,7 @@ public class GroundVariantSystem : MonoBehaviour
         _forestCache.Clear();
         _caveCache.Clear();
         _beachCache.Clear();
+        _firCache.Clear();
         Debug.Log("<color=#88FF44>[GroundVariant]</color> seed=" + seed);
     }
 
@@ -208,6 +248,24 @@ public class GroundVariantSystem : MonoBehaviour
         float roll = Roll();
         var result = ChooseBeach(dist, perlin, roll, x, y);
         _beachCache[(x, y)] = result;
+        return result;
+    }
+
+    // ── API SAPIN ─────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Sprite de sol pour une case de forêt de sapin.
+    /// Gradient par distance aux sapins cachés : collé aux arbres = branche + feuille,
+    /// intermédiaire = herbe haute, centre = herbe tassée.
+    /// </summary>
+    public Sprite GetFirGroundSprite(int x, int y)
+    {
+        if (_firCache.TryGetValue((x, y), out var c)) return c;
+        if (!ResolveGrid(out var grid, out int gw, out int gh)) return _firPackedGrassSprite;
+        int dist = DistToHiddenFir(grid, x, y, gw, gh);
+        float roll = Roll();
+        var result = ChooseFir(dist, roll);
+        _firCache[(x, y)] = result;
         return result;
     }
 
@@ -348,6 +406,39 @@ public class GroundVariantSystem : MonoBehaviour
         return S(_beachPackedSand);
     }
 
+    // ── CHOIX SAPIN ────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// dist = distance à la lisière de sapins cachés.
+    ///   ≤ _firBranchBorderDist : branche dominant, feuille dispersée
+    ///   ≤ _firTallGrassDist     : herbe haute dominante, branche rare, feuille quasi nulle
+    ///   au-delà (centre)        : herbe tassée dominante, herbe haute sporadique
+    /// </summary>
+    private Sprite ChooseFir(int dist, float roll)
+    {
+        if (dist <= _firBranchBorderDist)
+        {
+            if (roll < _firLeafChance) return S(_firLeafSprite, _firBranchSprite);
+            if (roll < _firLeafChance + _firBranchChance) return S(_firBranchSprite, _firLeafSprite);
+            return S(_firTallGrassSprite, _firBranchSprite);
+        }
+
+        if (dist <= _firTallGrassDist)
+        {
+            float t = 0f;
+            float lf = t += _firMidLeafChance;
+            float br = t += _firMidBranchChance;
+            float tg = t += _firMidTallGrassChance;
+            if (roll < lf) return S(_firLeafSprite, _firBranchSprite);
+            if (roll < br) return S(_firBranchSprite, _firTallGrassSprite);
+            if (roll < tg) return S(_firTallGrassSprite, _firPackedGrassSprite);
+            return S(_firPackedGrassSprite, _firTallGrassSprite);
+        }
+
+        if (roll < _firCenterTallGrassChance) return S(_firTallGrassSprite, _firPackedGrassSprite);
+        return S(_firPackedGrassSprite, _firTallGrassSprite);
+    }
+
     // ── HELPERS ───────────────────────────────────────────────────────────────
 
     private int DistToHiddenForest(IGridContext grid, int x, int y, int w, int h)
@@ -385,6 +476,24 @@ public class GroundVariantSystem : MonoBehaviour
         return 99;
     }
 
+    /// <summary>Distance à la case sapin cachée la plus proche (lisière de sapins).</summary>
+    private int DistToHiddenFir(IGridContext grid, int x, int y, int w, int h)
+    {
+        for (int d = 1; d <= 8; d++)
+            for (int dx = -d; dx <= d; dx++)
+                for (int dy = -d; dy <= d; dy++)
+                {
+                    if (Mathf.Abs(dx) != d && Mathf.Abs(dy) != d) continue;
+                    int nx = x + dx, ny = y + dy;
+                    if (!MinesweeperLogic.IsInBounds(nx, ny, w, h)) continue;
+                    var c = grid.GetCell(nx, ny);
+                    if (c == null) continue;
+                    if (!c.IsRevealed && c.Biome == BiomeType.FirForest)
+                        return d;
+                }
+        return 99;
+    }
+
     private float Perlin(int x, int y) =>
         Mathf.PerlinNoise((_perlinOffset.x + x) * _perlinScale,
                           (_perlinOffset.y + y) * _perlinScale);
@@ -403,5 +512,6 @@ public class GroundVariantSystem : MonoBehaviour
         _forestCache.Clear();
         _caveCache.Clear();
         _beachCache.Clear();
+        _firCache.Clear();
     }
 }

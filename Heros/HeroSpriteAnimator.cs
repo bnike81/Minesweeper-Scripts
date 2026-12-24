@@ -1,4 +1,5 @@
-﻿using UnityEngine;
+﻿
+using UnityEngine;
 using System.Collections;
 
 /// <summary>
@@ -149,6 +150,26 @@ public class HeroSpriteAnimator : MonoBehaviour
         var arr = GetRunArr(dir);
         if (arr != null && frame < arr.Length && arr[frame] != null)
             _sr.sprite = arr[frame];
+
+        // C1-b : en combat mêlée (épée en main), le calque arme suit la course.
+        // Si l'array de course arme est vide (pas encore fourni), on laisse le sprite
+        // d'arme courant (tenu) → l'épée reste visible, juste non animée.
+        if (_weaponSr != null && HeroCombat.Instance != null && HeroCombat.Instance.IsInCombat)
+        {
+            var warr = GetWeaponRunArr(dir);
+            if (warr != null && frame < warr.Length && warr[frame] != null)
+                _weaponSr.sprite = warr[frame];
+        }
+    }
+
+    private Sprite[] GetWeaponRunArr(Vector2Int d)
+    {
+        if (_weapon == null) return null;
+        var dom = DominantDir(d);
+        if (dom == Vector2Int.up) return _weapon.runBack;
+        if (dom == Vector2Int.down) return _weapon.runFront;
+        if (dom == Vector2Int.right) return _weapon.runRight;
+        return _weapon.runLeft;
     }
 
     private Sprite[] GetRunArr(Vector2Int d)
@@ -201,6 +222,10 @@ public class HeroSpriteAnimator : MonoBehaviour
     [SerializeField] private Sprite[] _hitRight = new Sprite[6];
     [SerializeField] private Sprite[] _hitLeft = new Sprite[6];
 
+    [Header("Parade (corps) — nombre de sprites libre")]
+    [SerializeField] private Sprite[] _parryRight = new Sprite[5];
+    [SerializeField] private Sprite[] _parryLeft = new Sprite[5];
+
     [Header("Anim corps degaine/rengaine OBJETS (PARTAGEE - differente des armes)")]
     [SerializeField] private Sprite[] _objectDrawRight;
     [SerializeField] private Sprite[] _objectDrawLeft;
@@ -209,6 +234,7 @@ public class HeroSpriteAnimator : MonoBehaviour
 
     [Header("=== Timing anim combat ===")]
     [SerializeField, Range(0.03f, 0.12f)] private float _hitFrameTime = 0.06f;
+    [SerializeField, Range(0.03f, 0.15f)] private float _parryFrameTime = 0.06f;
     [SerializeField, Range(0.04f, 0.15f)] private float _drawFrameTime = 0.08f;
     [SerializeField, Range(0.04f, 0.12f)] private float _attack1FrameTime = 0.07f;
     [SerializeField, Range(0.04f, 0.12f)] private float _attack2FrameTime = 0.06f;
@@ -272,11 +298,13 @@ public class HeroSpriteAnimator : MonoBehaviour
     public Sprite[] SwordAttack2(bool right) => right ? _attack2Right : _attack2Left;
     public Sprite[] SwordSheath(bool right) => right ? _sheathRight : _sheathLeft;
     public Sprite[] SwordHit(bool right) => right ? _hitRight : _hitLeft;
+    public Sprite[] ParryBody(bool right) => right ? _parryRight : _parryLeft;
     public Sprite[] ObjectDraw(bool right) => right ? _objectDrawRight : _objectDrawLeft;
     public Sprite[] ObjectSheath(bool right) => right ? _objectSheathRight : _objectSheathLeft;
 
     // ----- Accesseurs des timings -----
     public float HitFrameTime => _hitFrameTime;
+    public float ParryFrameTime => _parryFrameTime;
     public float DrawFrameTime => _drawFrameTime;
     public float Attack1FrameTime => _attack1FrameTime;
     public float Attack2FrameTime => _attack2FrameTime;

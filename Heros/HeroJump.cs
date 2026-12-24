@@ -105,7 +105,8 @@ public class HeroJump : MonoBehaviour
             return false;
         }
 
-        StartCoroutine(JumpRoutine(from, target, gm));
+        // Saut ISOLÉ (ex. saut de révélation) : la destination finale EST l'atterrissage.
+        StartCoroutine(JumpRoutine(from, target, gm, decideDrawAtLanding: true));
         return true;
     }
 
@@ -117,7 +118,9 @@ public class HeroJump : MonoBehaviour
     {
         if (IsJumping) return false;
         if (!CanJump(from, target, gm)) return false;
-        StartCoroutine(JumpRoutine(from, target, gm));
+        // Navigation (chemin mixte) : la décision dégaine/rengaine se prend à la
+        // DESTINATION FINALE du chemin (ExecuteMixedPath), pas entre deux sauts.
+        StartCoroutine(JumpRoutine(from, target, gm, decideDrawAtLanding: false));
         return true;
     }
 
@@ -212,10 +215,23 @@ public class HeroJump : MonoBehaviour
     // Animation saut
     // -------------------------------------------------------------------------
 
-    private IEnumerator JumpRoutine(Vector2Int from, Vector2Int landing, IGridContext gm)
+    private IEnumerator JumpRoutine(Vector2Int from, Vector2Int landing, IGridContext gm, bool decideDrawAtLanding)
     {
         IsJumping = true;
         if (_hero != null) _hero.IsLocked = true;
+
+        // ─── C1-c : en combat, RENGAINER avant de bondir (pas de saut arme en main) ───
+        // Le déplacement jusqu'à la case de saut s'est fait épée en main (C1-b) ; ici,
+        // arrivé à la case, on rengaine puis on bondit — que l'on soit encore en
+        // confrontation ou non. Hors combat, rien à faire.
+        var combatJ = HeroCombat.Instance;
+        if (combatJ != null && combatJ.IsInCombat)
+        {
+            bool sheathed = false;
+            combatJ.SheatheForJump(() => sheathed = true);
+            float toS = 2f;
+            while (!sheathed && toS > 0f) { toS -= Time.deltaTime; yield return null; }
+        }
 
         // ─── v13 Jour 6 : transitionner vers Jumping ───
         var hs = HeroState.Instance;
@@ -292,6 +308,23 @@ public class HeroJump : MonoBehaviour
             && hs.SM.CurrentPhase == HeroPhase.Jumping)
         {
             hs.TryTransition(HeroPhase.Idle, "HeroJump.JumpRoutine end");
+        }
+
+        // ─── C1-c : à l'ATTERRISSAGE, redégainer SEULEMENT pour un saut ISOLÉ
+        // (decideDrawAtLanding), SI encore en confrontation (indicateur != blanc) et que
+        // l'épée est l'arme en main. En navigation multi-saut, la décision est reportée à
+        // la destination finale du chemin (ExecuteMixedPath) → on reste rengainé entre les
+        // sauts. Sinon, on reste rengainé. ───
+        if (decideDrawAtLanding
+            && combatJ != null
+            && combatJ.CurrentWeapon == HeroWeapon.Sword
+            && TurnManager.Instance != null
+            && TurnManager.Instance.HeroPerceived)   // perçu à l'instant = en confrontation
+        {
+            bool drawn = false;
+            combatJ.DrawForJump(() => drawn = true);
+            float toD = 2f;
+            while (!drawn && toD > 0f) { toD -= Time.deltaTime; yield return null; }
         }
     }
 

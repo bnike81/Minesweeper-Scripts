@@ -127,18 +127,29 @@ public class EnemyAnimator : MonoBehaviour
         var sprites = _ei.FacingRight ? _swordAttackRight : _swordAttackLeft;
         var dir = GetHeroDir();
         bool dmgDone = false;
+        Coroutine recoilCo = null;
 
         for (int i = 0; i < sprites.Length; i++)
         {
             if (_ei.IsDead) yield break;
             if (sprites[i] != null && _sr != null) _sr.sprite = sprites[i];
-            float t = (float)i / (sprites.Length - 1);
-            float d = Mathf.Sin(t * Mathf.PI) * _swordAttackLunge;
-            transform.position = _ei.OriginalPos + dir * d;
-            if (i == 8 && !dmgDone) { dmgDone = true; _ei.EnemyAttackDamage(); }
+            if (recoilCo == null)   // tant que pas paré : lunge normal (sinon le recul pilote la position)
+            {
+                float t = (float)i / (sprites.Length - 1);
+                float d = Mathf.Sin(t * Mathf.PI) * _swordAttackLunge;
+                transform.position = _ei.OriginalPos + dir * d;
+            }
+            if (i == 8 && !dmgDone)
+            {
+                dmgDone = true;
+                _ei.EnemyAttackDamage();
+                // Paré : le recul démarre PILE ici, en parallèle du reste de l'anim (non coupée).
+                if (_ei.ConsumeParried()) recoilCo = StartCoroutine(StaggerRecoil(dir));
+            }
             yield return new WaitForSeconds(_swordAttackFrameTime);
         }
-        transform.position = _ei.OriginalPos;
+        if (recoilCo != null) yield return recoilCo;   // laisser le recul finir son recentrage
+        else transform.position = _ei.OriginalPos;
         ApplySwordCombatIdle();
     }
 
@@ -178,27 +189,78 @@ public class EnemyAnimator : MonoBehaviour
         float t = 0f;
         float halfDuration = 0.25f;
         bool damageFired = false;
+        Coroutine recoilCo = null;
 
         while (t < 1f)
         {
             t += Time.deltaTime / halfDuration;
             float clamped = Mathf.Clamp01(t);
-            float d = Mathf.Sin(clamped * Mathf.PI) * _attackLungeDefault;
-            transform.position = _ei.OriginalPos + dir * d;
+            if (recoilCo == null)   // tant que pas paré : lunge normal (sinon le recul pilote la position)
+            {
+                float d = Mathf.Sin(clamped * Mathf.PI) * _attackLungeDefault;
+                transform.position = _ei.OriginalPos + dir * d;
+            }
 
             // Degats au peak
             if (!damageFired && clamped >= 0.5f)
             {
                 damageFired = true;
                 onDamage?.Invoke();
+                // Paré : le recul démarre PILE ici, en parallèle du reste de l'anim (non coupée).
+                if (_ei.ConsumeParried()) recoilCo = StartCoroutine(StaggerRecoil(dir));
             }
 
             yield return null;
         }
 
-        transform.position = _ei.OriginalPos;
+        if (recoilCo != null) yield return recoilCo;   // laisser le recul finir son recentrage
+        else transform.position = _ei.OriginalPos;
         yield return new WaitForSeconds(_attackDelay);
     }
+
+    // =========================================================================
+    // Parade (2b) — RECUL de l'ennemi quand il est paré. Lancé EN PARALLÈLE dès la
+    // frame de parade (les sprites d'attaque continuent jusqu'au bout, non coupés) :
+    // il recule au-delà de sa position puis revient au centre — "sa garde s'ouvre".
+    // Le recul part de la position actuelle (pic du lunge) pour une déviation fluide.
+    // =========================================================================
+
+    [Header("=== Parade — recul (déséquilibre) ===")]
+    [SerializeField, Range(0.1f, 1.2f)] private float _staggerDist = 0.55f;
+    [SerializeField, Range(0.03f, 0.25f)] private float _staggerOutTime = 0.08f;
+    [SerializeField, Range(0f, 0.4f)] private float _staggerHold = 0.12f;
+    [SerializeField, Range(0.1f, 0.6f)] private float _staggerBackTime = 0.28f;
+
+    /// <summary>dirToHero = direction vers le héros ; le recul se fait à l'opposé.</summary>
+    private IEnumerator StaggerRecoil(Vector3 dirToHero)
+    {
+        Vector3 home = _ei.OriginalPos;
+        Vector3 back = home - dirToHero.normalized * _staggerDist;
+        Vector3 start = transform.position;   // pic du lunge → déviation fluide, sans saut
+
+        float t = 0f;
+        while (t < 1f)
+        {
+            if (_ei.IsDead) yield break;
+            t += Time.deltaTime / Mathf.Max(0.01f, _staggerOutTime);
+            transform.position = Vector3.Lerp(start, back, Mathf.Sin(Mathf.Clamp01(t) * Mathf.PI * 0.5f));
+            yield return null;
+        }
+        transform.position = back;
+
+        if (_staggerHold > 0f) yield return new WaitForSeconds(_staggerHold);
+
+        t = 0f;
+        while (t < 1f)
+        {
+            if (_ei.IsDead) yield break;
+            t += Time.deltaTime / Mathf.Max(0.01f, _staggerBackTime);
+            transform.position = Vector3.Lerp(back, home, Mathf.Clamp01(t));
+            yield return null;
+        }
+        transform.position = home;
+    }
+
 
     public IEnumerator HitFlashAnim()
     {
@@ -294,21 +356,32 @@ public class EnemyAnimator : MonoBehaviour
         var dir = GetHeroDir();
         float lunge = _wolfAttackLunge;
         bool dmgDone = false;
+        Coroutine recoilCo = null;
 
         for (int i = 0; i < sprites.Length; i++)
         {
             if (_ei.IsDead) yield break;
             if (sprites[i] != null && _sr != null) _sr.sprite = sprites[i];
 
-            if (i <= 2) transform.position = _ei.OriginalPos;
-            else if (i <= 7) transform.position = Vector3.Lerp(_ei.OriginalPos, _ei.OriginalPos + dir * lunge, (i - 3) / 4f);
-            else if (i == 8) transform.position = _ei.OriginalPos + dir * lunge;
-            else transform.position = Vector3.Lerp(_ei.OriginalPos + dir * lunge, _ei.OriginalPos, (i - 8) / 3f);
+            if (recoilCo == null)   // tant que pas paré : lunge normal (sinon le recul pilote la position)
+            {
+                if (i <= 2) transform.position = _ei.OriginalPos;
+                else if (i <= 7) transform.position = Vector3.Lerp(_ei.OriginalPos, _ei.OriginalPos + dir * lunge, (i - 3) / 4f);
+                else if (i == 8) transform.position = _ei.OriginalPos + dir * lunge;
+                else transform.position = Vector3.Lerp(_ei.OriginalPos + dir * lunge, _ei.OriginalPos, (i - 8) / 3f);
+            }
 
-            if (i == 6 && !dmgDone) { dmgDone = true; _ei.EnemyAttackDamage(); }
+            if (i == 6 && !dmgDone)
+            {
+                dmgDone = true;
+                _ei.EnemyAttackDamage();
+                // Paré : le recul démarre PILE ici, en parallèle du reste de l'anim (non coupée).
+                if (_ei.ConsumeParried()) recoilCo = StartCoroutine(StaggerRecoil(dir));
+            }
             yield return new WaitForSeconds(_wolfAttackFrameTime);
         }
-        transform.position = _ei.OriginalPos;
+        if (recoilCo != null) yield return recoilCo;   // laisser le recul finir son recentrage
+        else transform.position = _ei.OriginalPos;
     }
 
     private IEnumerator PlaySprites(Sprite[] sprites, float frameTime)

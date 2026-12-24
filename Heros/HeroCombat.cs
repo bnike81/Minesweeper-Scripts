@@ -101,6 +101,21 @@ public class HeroCombat : MonoBehaviour
     // =========================================================================
 
     public void RequestAttack(EnemyInstance enemy) => _melee?.RequestAttack(enemy);
+
+    /// <summary>Parade (2b) : joue l anim de parade corps + arme. Appele a l impact
+    /// quand le joueur a clique droit a temps (degats deja annules cote ennemi).</summary>
+    public void PlayParry(bool attackFromRight) => _melee?.PlayParry(attackFromRight);
+
+    /// <summary>C1-b : réaffiche l'idle de combat (épée en main) après un déplacement.</summary>
+    public void RestoreCombatIdle() => _melee?.ShowCombatIdle();
+
+    /// <summary>C1-c : rengaine l'épée avant un saut (pas de saut arme en main). onDone à la fin.</summary>
+    public void SheatheForJump(System.Action onDone)
+    { if (_melee != null) _melee.SheatheForJump(onDone); else onDone?.Invoke(); }
+
+    /// <summary>C1-c : redégaine l'épée à l'atterrissage si encore en confrontation. onDone à la fin.</summary>
+    public void DrawForJump(System.Action onDone)
+    { if (_melee != null) _melee.DrawForJump(onDone); else onDone?.Invoke(); }
     public void RequestFlee(System.Action onDone)
     {
         if (_melee != null) _melee.RequestFlee(onDone);

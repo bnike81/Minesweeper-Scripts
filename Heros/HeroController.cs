@@ -109,6 +109,10 @@ public class HeroController : MonoBehaviour, ISaveable
         // Fumigene : poser ou retirer le statut « dissimulation » selon que la
         // nouvelle case soit dans un nuage ou non.
         SmokeEffect.RefreshHero();
+
+        // P1 : VIGILANCE TEMPS RÉEL — à chaque case traversée, on recalcule la perception
+        // (qui me voit maintenant) et la couleur de l'indicateur, indépendamment des tours.
+        TurnManager.Instance?.OnHeroCellChanged();
     }
 
     public void RestoreIdleSprite() => SetIdleSprite();
