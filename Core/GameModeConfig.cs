@@ -65,6 +65,16 @@ public class GameModeConfig : MonoBehaviour
              "par la fatigue. Utile tant que l'equilibrage de l'endurance n'est pas finalise.")]
     [SerializeField] private bool _cheatUnlimitedStamina = false;
 
+    [Tooltip("PARADE/ESQUIVE FACILE — pour le developpement. Si active : la fenetre de reaction " +
+             "(parade ET esquive) est portee a 'Cheat Parry Window Seconds' et le SPAM du clic " +
+             "droit est autorise (marteler le bouton pare facilement). Si desactive (jeu reel) : " +
+             "fenetres normales du TurnManager + UN SEUL clic compte par attaque (anti-spam).")]
+    [SerializeField] private bool _cheatEasyParry = false;
+
+    [Tooltip("Fenetre de reaction (s) utilisee quand 'Cheat Easy Parry' est actif. Reglable. " +
+             "1 s par defaut = tres permissif. Sans effet si le cheat est desactive.")]
+    [SerializeField] private float _cheatParryWindowSeconds = 1f;
+
     // ─── Accesseurs ──────────────────────────────────────────────────────────
 
     public bool IsDebug => _mode == GameMode.Debug;
@@ -91,6 +101,13 @@ public class GameModeConfig : MonoBehaviour
 
     /// <summary>Cheat dev : endurance illimitee (reste au max, jamais de blocage fatigue).</summary>
     public bool CheatUnlimitedStamina => _cheatUnlimitedStamina;
+
+    /// <summary>Cheat dev : parade/esquive facile — fenetre elargie (CheatParryWindowSeconds)
+    /// + spam du clic droit autorise. OFF = jeu reel (fenetres normales + un seul clic/attaque).</summary>
+    public bool CheatEasyParry => _cheatEasyParry;
+
+    /// <summary>Fenetre de reaction (s) quand CheatEasyParry est actif (1 s par defaut).</summary>
+    public float CheatParryWindowSeconds => _cheatParryWindowSeconds;
 
     private void Awake()
     {

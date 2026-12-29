@@ -286,7 +286,7 @@ public class HeroPathfinder : MonoBehaviour
     // HeroMover.ExecuteMixedPath les execute via HeroJump.
     // =========================================================================
     public List<Vector2Int> RunAStarJumps(Vector2Int start, Vector2Int goal,
-        IGridContext gm, Vector2Int heroPos)
+        IGridContext gm, Vector2Int heroPos, bool revealGoal = false)
     {
         _astarOpen.Clear();
         _astarClosed.Clear();
@@ -325,11 +325,35 @@ public class HeroPathfinder : MonoBehaviour
             if (_jumpNav != null)
                 foreach (var (next, cost) in _jumpNav.JumpNeighbours(cur.Pos, gm, heroPos, _jumpStepCost, _jumpFlatCost))
                     Relax(cur.Pos, prevDir, next, cost, goal, open, closed, cameFrom, gScore, dirMap);
+
+            // R-2 : saut-REVELATION final vers une cible NON revelee. Tous les noeuds atteints
+            // sont reveles-marchables ; si la cible est a portee de saut depuis cur et que le
+            // saut est faisable (CanJump), on relache l'arete cur->goal. L'A* peut donc atteindre
+            // une cible NON revelee par marche + sauts enchaines + un dernier saut qui la revele.
+            if (revealGoal && cur.Pos != goal)
+            {
+                int dg = Mathf.Max(Mathf.Abs(goal.x - cur.Pos.x), Mathf.Abs(goal.y - cur.Pos.y));
+                var jmpR = HeroJump.Instance;
+                int maxJ = jmpR != null ? jmpR.MaxJumpDistance : 3;
+                if (dg >= 2 && dg <= maxJ && jmpR != null && jmpR.CanJump(cur.Pos, goal, gm))
+                    Relax(cur.Pos, prevDir, goal, _jumpFlatCost + dg * _jumpStepCost,
+                          goal, open, closed, cameFrom, gScore, dirMap);
+            }
         }
         return null;
     }
 
     // Relachement d'une arete (marche OU saut) pour l'A* unifie.
+    /// <summary>
+    /// R-2 : chemin vers une cible NON revelee. Reutilise l'A* unifie (marche + sauts, avec ses
+    /// penalites de virage → trajectoires droites) en autorisant un dernier saut-REVELATION sur
+    /// la cible depuis n'importe quel launchpad revele a portee. La derniere case du chemin est
+    /// la cible (atteinte par saut, revelee a l'atterrissage). null si inatteignable.
+    /// </summary>
+    public List<Vector2Int> RunAStarReveal(Vector2Int start, Vector2Int target,
+        IGridContext gm, Vector2Int heroPos)
+        => RunAStarJumps(start, target, gm, heroPos, revealGoal: true);
+
     private void Relax(Vector2Int curPos, Vector2Int prevDir, Vector2Int next, float cost,
         Vector2Int goal, List<HeroANode> open, HashSet<Vector2Int> closed,
         Dictionary<Vector2Int, Vector2Int> cameFrom, Dictionary<Vector2Int, float> gScore,
@@ -440,6 +464,38 @@ public class HeroPathfinder : MonoBehaviour
                     if (score < bestScore) { bestScore = score; best = c; }
                 }
         return best;
+    }
+
+    /// <summary>
+    /// R-1 (revelation) : launchpad ALIGNE. On part de la cible et on avance VERS le heros le
+    /// long de la ligne droite heros->cible ; on renvoie la 1ere case revelee-marchable d'ou le
+    /// saut vers la cible est faisable (HeroJump.CanJump), dans la portee de saut. Garantit une
+    /// approche + un saut DROITS (meme axe que heros->cible) et evite les detours lateraux.
+    /// Renvoie null si aucune case de la ligne ne convient (l'appelant retombe sur FindNearestFree).
+    /// </summary>
+    public Vector2Int? FindAlignedLaunchPad(Vector2Int hero, Vector2Int target, IGridContext gm)
+    {
+        var jmp = HeroJump.Instance;
+        int maxJump = jmp != null ? jmp.MaxJumpDistance : 3;
+
+        int dx = hero.x - target.x, dy = hero.y - target.y;
+        int steps = Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy));
+        if (steps == 0) return null;
+
+        // Parcours de la ligne droite, de la cible vers le heros.
+        for (int i = 1; i <= steps; i++)
+        {
+            int x = target.x + Mathf.RoundToInt((float)dx * i / steps);
+            int y = target.y + Mathf.RoundToInt((float)dy * i / steps);
+            var c = new Vector2Int(x, y);
+            if (!InBounds(c, gm)) break;
+
+            int dTarget = Mathf.Max(Mathf.Abs(c.x - target.x), Mathf.Abs(c.y - target.y));
+            if (dTarget > maxJump) break;                       // au-dela de la portee de saut : stop
+            if (!IsRevealed(c, gm) || IsBlocked(c, gm, hero)) continue;
+            if (jmp == null || jmp.CanJump(c, target, gm)) return c;  // 1er launchpad aligne faisable
+        }
+        return null;
     }
 
     public Vector2Int FindNearestFree(Vector2Int blocked, Vector2Int from,

@@ -64,6 +64,13 @@ public class TurnManager : MonoBehaviour
     [Tooltip("Pause entre la fin du flinch hero et l ennemi suivant")]
     [SerializeField, Range(0f, 2f)] private float _transitionHurtToNext = 0.5f;
 
+    [Header("=== Tour ennemi — phase ALERTES (reveal mid-combat) ===")]
+    [Tooltip("Phase ALERTES du tour ennemi (nouveaux ennemis reveles). " +
+             "COCHE : toutes les alertes se jouent EN MEME TEMPS. " +
+             "DECOCHE : une par une, dans l'ordre proche->loin. " +
+             "Dans les deux cas la SALVE d'attaques suit, proche->loin.")]
+    [SerializeField] private bool _revealAlertsSimultaneous = false;
+
     [Tooltip("Pause entre la fin du tour ennemi et le debut du tour hero")]
     [SerializeField, Range(0f, 1f)] private float _transitionToHeroTurn = 0.2f;
 
@@ -112,6 +119,29 @@ public class TurnManager : MonoBehaviour
     /// <summary>Cet ennemi perçoit-il le héros à l'instant ? (lu par l'intro pour ne pas
     /// rejouer le "!" déjà montré par la vigilance temps réel.)</summary>
     public bool IsPerceiving(EnemyInstance ei) => ei != null && _perceiving.Contains(ei);
+
+    /// <summary>S1/S2 — une case ARBITRAIRE est-elle perçue par au moins un ennemi MAINTENANT ?
+    /// Même prédicat que RefreshPerception (dissimulation, type de comportement, case ennemie
+    /// révélée, rayon via EnemyBehaviour.InPerception), mais pour une case donnée — ex. la case
+    /// d'ARRIVÉE d'un pas, afin que le pas qui ENTRE dans un rayon compte comme « en confrontation ».</summary>
+    public bool IsCellPerceived(Vector2Int cell)
+    {
+        if (StatusHolder.HeroIsHidden) return false;   // dissimulé → personne ne le voit
+        foreach (var ei in EnemyInstance.All)
+        {
+            if (ei == null || ei.IsDead || !ei.gameObject.activeInHierarchy) continue;
+            var data = EnemyStats.DataOf(ei.Enemy);
+            if (data == null) continue;
+            if (data.behavior != EnemyBehaviorType.Melee
+                && data.behavior != EnemyBehaviorType.Ranged
+                && data.behavior != EnemyBehaviorType.FlyingMelee) continue;
+            if (data.behavior != EnemyBehaviorType.FlyingMelee && !IsEnemyCellRevealed(ei)) continue;
+            if (!EnemyBehaviour.InPerception(data.behavior,
+                    cell.x - ei.GridX, cell.y - ei.GridY, data.perceptionRadius)) continue;
+            return true;
+        }
+        return false;
+    }
 
     /// <summary>Appelé par HeroController.SetGridPosition à CHAQUE case traversée.
     /// fireIndicators = true : c'est un DÉPLACEMENT du héros → on émet "!" / "?" + alerte.</summary>
@@ -207,19 +237,45 @@ public class TurnManager : MonoBehaviour
     [SerializeField] private float _esquiveWindowSeconds = 0.45f;
     private float _lastReactionClickTime = -999f;
 
+    // Anti-spam (jeu normal) : UN seul clic droit compte par attaque. La tentative est
+    // ouverte par ArmReaction() au début de chaque attaque ennemie, fermée dès le premier
+    // clic (ou à la résolution). Avec le cheat « parade facile », le spam reste autorisé.
+    private bool _reactionAttemptUsed = true;   // fermée tant qu'aucune attaque n'a armé
+
     public float ParadeWindowSeconds => _paradeWindowSeconds;
     public float EsquiveWindowSeconds => _esquiveWindowSeconds;
 
+    // ── Cheat « parade/esquive facile » (GameModeConfig) ──────────────────────
+    private static bool EasyParryCheatOn()
+        => GameModeConfig.Instance != null && GameModeConfig.Instance.CheatEasyParry;
+    private static float EasyParryWindow()
+        => GameModeConfig.Instance != null ? GameModeConfig.Instance.CheatParryWindowSeconds : 1f;
+
     /// <summary>
-    /// Appelé par EnemyInstance.EnemyAttack() à l'instant d'impact, avec la fenêtre
-    /// correspondant à l'arme en main (parade ou esquive). Renvoie true si le joueur a
-    /// cliqué droit dans cette fenêtre juste avant. Consomme la tentative (une par attaque).
+    /// Ouvre la tentative de réaction pour UNE attaque. Appelé au début de chaque animation
+    /// d'attaque ennemie (mêlée) et au lancement d'une flèche ennemie (distance). En jeu normal,
+    /// un seul clic droit comptera pour cette attaque (anti-spam) ; cliquer trop tôt grille la
+    /// tentative. Avec le cheat « parade facile », le spam reste autorisé (voir Update).
+    /// </summary>
+    public void ArmReaction()
+    {
+        _lastReactionClickTime = -999f;
+        _reactionAttemptUsed = false;
+    }
+
+    /// <summary>
+    /// Appelé par EnemyInstance.EnemyAttack() (ou ProjectileLauncher) à l'instant d'impact, avec
+    /// la fenêtre correspondant à l'arme en main (parade ou esquive). Renvoie true si le clic de
+    /// réaction tombe dans la fenêtre. Fenêtre élargie + spam si le cheat « parade facile » est
+    /// actif ; sinon fenêtre normale + une seule tentative par attaque. Consomme la tentative.
     /// </summary>
     public bool ConsumeReaction(float windowSeconds)
     {
+        float window = EasyParryCheatOn() ? EasyParryWindow() : windowSeconds;
         bool ok = (_state == TurnState.EnemyTurn)
-                  && (Time.time - _lastReactionClickTime) <= windowSeconds;
-        _lastReactionClickTime = -999f; // une tentative par attaque
+                  && (Time.time - _lastReactionClickTime) <= window;
+        _lastReactionClickTime = -999f;   // tentative consommée
+        _reactionAttemptUsed = true;      // refermée jusqu'au prochain ArmReaction (anti-spam)
         return ok;
     }
     public bool IsActive => _state != TurnState.Inactive;
@@ -235,6 +291,7 @@ public class TurnManager : MonoBehaviour
     private bool _ignoreNextHeroAction = false;
     private Coroutine _pendingActivation;
     private bool _enemyTurnRunning;
+    private Coroutine _exhaustPassCo;   // S3bis : auto-pass du tour heros epuise
 
     // Watchdog unifie (Inactive + HeroTurn)
     private float _blockedSince = -1f;
@@ -276,8 +333,23 @@ public class TurnManager : MonoBehaviour
         if (_state == TurnState.EnemyTurn)
         {
             var mouse = Mouse.current;
-            if (mouse != null && mouse.rightButton.wasPressedThisFrame)
-                _lastReactionClickTime = Time.time;
+            // S3 (fatigue) : épuisé → ni parade ni esquive. On ignore complètement le clic droit.
+            if (mouse != null && mouse.rightButton.wasPressedThisFrame
+                && !StatusHolder.HeroActionsBlocked)
+            {
+                if (EasyParryCheatOn())
+                {
+                    // Cheat : spam autorisé — chaque clic rafraîchit l'horodatage.
+                    _lastReactionClickTime = Time.time;
+                }
+                else if (!_reactionAttemptUsed)
+                {
+                    // Jeu normal : un seul clic compte par attaque. Trop tôt = tentative grillée,
+                    // pas de re-clic possible pour cette attaque.
+                    _lastReactionClickTime = Time.time;
+                    _reactionAttemptUsed = true;
+                }
+            }
         }
 
         // Pas de watchdog pendant EnemyTurn (le hero DOIT etre locked)
@@ -546,6 +618,16 @@ public class TurnManager : MonoBehaviour
         StartCoroutine(EnemyTurnSequence(playAlertFirst: false));
     }
 
+    /// <summary>Alerte d'un ennemi : bulle "!" (si showBubble) PUIS pose d'alerte, dans cet
+    /// ordre. Utilisee par la phase ALERTES — lancee en parallele (toutes en meme temps) ou
+    /// attendue une par une selon _revealAlertsSimultaneous.</summary>
+    private IEnumerator AlertSequence(EnemyBehaviour beh, bool showBubble)
+    {
+        if (beh == null) yield break;
+        if (showBubble) yield return StartCoroutine(beh.ShowIntroIndicatorAndWait());
+        yield return StartCoroutine(beh.PlayAlertPose());
+    }
+
     private IEnumerator EnemyTurnSequence(bool playAlertFirst = false)
     {
         SetState(TurnState.EnemyTurn);
@@ -606,8 +688,9 @@ public class TurnManager : MonoBehaviour
         foreach (var ei in _activeEnemies)
             if (ei != null && !ei.IsDead) _previousActive.Add(ei);
 
-        // Ordre d action : du PLUS PROCHE au plus lointain (distance en cases / Chebyshev).
-        // Chaque ennemi fait son "!" + son action AVANT que le suivant commence (boucle ci-dessous).
+        // Ordre d action : du PLUS PROCHE au plus lointain (Chebyshev). Le tour se joue ensuite
+        // en DEUX phases : (1) ALERTES des nouveaux reveles, (2) SALVE d attaques. Les deux phases
+        // parcourent cette meme liste triee proche->loin.
         _activeEnemies.RemoveAll(e => e == null || e.IsDead);
         var heroSort = HeroController.Instance;
         if (heroSort != null)
@@ -633,7 +716,46 @@ public class TurnManager : MonoBehaviour
             yield break;
         }
 
-        // Chaque ennemi agit en sequence stricte
+        // ─────────────────────────────────────────────────────────────────────────
+        // PHASE 1 — ALERTES. Tous les ennemis qui alertent CE tour (nouveaux reveles, non
+        // encore introduits ET qui PERCOIVENT) jouent leur "!" + pose AVANT toute attaque,
+        // dans l'ordre proche->loin. Les anciens deja introduits ne realertent pas. Un ennemi
+        // qui ne percoit pas (aveugle / heros dissimule) reste non-introduit et alertera plus
+        // tard. La bulle "!" deja montree par la vigilance (P1b) n'est pas redoublee ; la POSE
+        // se joue bien ici. Mode selon _revealAlertsSimultaneous : une par une, ou toutes
+        // ensemble.
+        // ─────────────────────────────────────────────────────────────────────────
+        var alertAll = new List<Coroutine>();
+        bool anyAlert = false;
+        for (int i = 0; i < _activeEnemies.Count; i++)
+        {
+            var ei = _activeEnemies[i];
+            if (ei == null || ei.IsDead) continue;
+            var beh = ei.GetComponent<EnemyBehaviour>();
+            if (beh == null) continue;
+
+            bool canPerceive = !ei.IsBlinded && !StatusHolder.HeroIsHidden;
+            if (_introducedEnemies.Contains(ei) || !canPerceive) continue;
+
+            _introducedEnemies.Add(ei);
+            anyAlert = true;
+            bool showBubble = !_vigilanceAlerted.Contains(ei);
+
+            if (_revealAlertsSimultaneous)
+                alertAll.Add(StartCoroutine(AlertSequence(beh, showBubble)));   // toutes en meme temps
+            else
+                yield return StartCoroutine(AlertSequence(beh, showBubble));    // une par une, proche->loin
+        }
+        if (_revealAlertsSimultaneous)
+            foreach (var c in alertAll) yield return c;   // attendre la fin de TOUTES les alertes
+
+        // Pause UNIQUE alerte -> salve (au lieu d'une par ennemi), seulement si au moins un a alerte.
+        if (anyAlert && _transitionAlertToAttack > 0f)
+            yield return new WaitForSeconds(_transitionAlertToAttack);
+
+        // ─────────────────────────────────────────────────────────────────────────
+        // PHASE 2 — SALVE. Chaque ennemi attaque, proche->loin, en sequence stricte.
+        // ─────────────────────────────────────────────────────────────────────────
         for (int i = 0; i < _activeEnemies.Count; i++)
         {
             var ei = _activeEnemies[i];
@@ -642,30 +764,12 @@ public class TurnManager : MonoBehaviour
             var beh = ei.GetComponent<EnemyBehaviour>();
             if (beh == null) continue;
 
-            // Alerte ("!") juste avant d agir, la PREMIERE fois que cet ennemi joue (qu il
-            // soit entre par initiative ou mid-combat). Alerte + action restent ensemble, un
-            // ennemi a la fois → jamais toutes les alertes puis toutes les actions.
-            // Pas d'alerte "!" tant que l'ennemi ne PERCOIT pas (aveugle, ou heros
-            // dissimule). Il reste donc non-introduit -> il jouera son "!" APRES la
-            // dissipation. Chantier ③ 3c : statuts, plus interrogation de la zone de fumee.
-            bool canPerceive = !ei.IsBlinded && !StatusHolder.HeroIsHidden;
-            if (!_introducedEnemies.Contains(ei) && canPerceive)
-            {
-                _introducedEnemies.Add(ei);
-
-                var alertCo = new List<Coroutine>();
-                // P1b : la bulle "!" a déjà été montrée par la vigilance à l'entrée du radius →
-                // on ne la redouble pas. Mais la POSE d'alerte se joue bien ici (au tour), puis
-                // l'ennemi enchaîne son comportement — c'était la cause du « loup qui n'agit pas »
-                // (la pose lancée en temps réel bloquait l'attaque).
-                if (!_vigilanceAlerted.Contains(ei))
-                    alertCo.Add(StartCoroutine(beh.ShowIntroIndicatorAndWait()));
-                alertCo.Add(StartCoroutine(beh.PlayAlertPose()));
-                foreach (var c in alertCo) yield return c;
-
-                if (_transitionAlertToAttack > 0f)
-                    yield return new WaitForSeconds(_transitionAlertToAttack);
-            }
+            // S6 : si le héros a récupéré un point EN PLEINE SALVE (ex. régén 30 s tombée entre
+            // deux ennemis), on laisse l'anim de SORTIE de fatigue se jouer AVANT que cet ennemi
+            // agisse — « d'abord faire l'action de sortie épuisement ». N'affecte pas l'ordre
+            // alertes/salve : c'est une simple attente insérée en tête d'itération.
+            while (HeroCombat.Instance != null && HeroCombat.Instance.IsFatigueExiting)
+                yield return null;
 
             CurrentAttacker = ei;
 
@@ -1054,8 +1158,13 @@ public class TurnManager : MonoBehaviour
     private void SetState(TurnState newState)
     {
         if (newState == _state) return;
+        var oldState = _state;
         Log($"Etat: {_state} → {newState}");
         _state = newState;
+
+        // S3bis : tout changement d'etat annule un auto-pass d'epuisement en cours
+        // (on en relance un juste apres si on (re)entre en HeroTurn epuise).
+        if (_exhaustPassCo != null) { StopCoroutine(_exhaustPassCo); _exhaustPassCo = null; }
 
         if (newState == TurnState.HeroTurn)
         {
@@ -1070,6 +1179,62 @@ public class TurnManager : MonoBehaviour
 
         // P1 : la couleur de l'indicateur découle de (perception temps réel) + (nouvel état).
         RecomputeThreat();
+
+        // L'evenement OnTurnStateChanged existe et des systemes s'y abonnent (ex. StaminaManager,
+        // pour remettre a zero le compteur « 1re action gratuite » a CHAQUE debut de tour heros),
+        // mais il n'etait publie NULLE PART. On le publie ici, a chaque transition reelle d'etat.
+        EventBus.Publish(new OnTurnStateChanged { OldState = oldState, NewState = newState });
+
+        // S3bis : un tour heros s'ouvre alors que le heros est EPUISE (la regen-par-tour vient
+        // d'etre sautee avant ce SetState). Il ne peut rien faire a part un consommable : on lance
+        // l'auto-pass qui, apres un delai reglable (StaminaManager.ExhaustTurnPassSeconds), passera
+        // le tour aux ennemis — sauf si le heros recupere entre-temps (timer 30s / futur conso).
+        if (newState == TurnState.HeroTurn
+            && StaminaManager.Instance != null && StaminaManager.Instance.IsExhausted)
+        {
+            _exhaustPassCo = StartCoroutine(ExhaustTurnPassRoutine());
+        }
+    }
+
+    /// <summary>
+    /// S3bis — Tour heros pendant l'epuisement. Le heros est verrouille (statut epuise) et ne
+    /// peut rien faire a part consommer un objet (a venir). On laisse un delai reglable pour
+    /// tenter de recuperer ; passe ce delai, si toujours epuise, on passe le tour aux ennemis
+    /// (meme chemin que la fin d'une action heros). Si la stamina revient (timer 30s, conso) ou
+    /// si l'etat change, on annule : le heros reprend la main normalement.
+    /// </summary>
+    private IEnumerator ExhaustTurnPassRoutine()
+    {
+        var stam = StaminaManager.Instance;
+        if (stam == null) { _exhaustPassCo = null; yield break; }
+
+        float wait = Mathf.Max(0f, stam.ExhaustTurnPassSeconds);
+        float elapsed = 0f;
+        while (elapsed < wait)
+        {
+            if (_state != TurnState.HeroTurn) { _exhaustPassCo = null; yield break; }
+            if (!stam.IsExhausted) { _exhaustPassCo = null; yield break; }  // recupere -> le heros joue
+            elapsed += Time.deltaTime;
+            yield return null;
+        }
+
+        // Delai ecoule, toujours epuise : passer le tour aux ennemis.
+        _exhaustPassCo = null;
+        if (_state != TurnState.HeroTurn || !stam.IsExhausted || _enemyTurnRunning) yield break;
+
+        if (!HasActiveEnemy())
+        {
+            Log("Auto-pass epuise — plus d ennemi actif → mode libre");
+            _introducedEnemies.Clear();
+            _vigilanceAlerted.Clear();
+            SetState(TurnState.Inactive);
+            yield break;
+        }
+
+        Log("Auto-pass epuise — tour heros saute → tour ennemi");
+        var hs = HeroState.Instance;
+        if (hs != null) hs.BeginUILock("TurnManager auto-pass epuise");
+        StartCoroutine(EnemyTurnSequence(playAlertFirst: false));
     }
 
     // =========================================================================

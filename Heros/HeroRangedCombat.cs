@@ -1,5 +1,6 @@
 ﻿using UnityEngine;
 using System.Collections;
+using System.Collections.Generic;
 
 /// <summary>
 /// HeroRangedCombat — HC-b (refactor pre-alpha de HeroCombat).
@@ -34,7 +35,19 @@ public class HeroRangedCombat : MonoBehaviour
              "quand il n atteint pas d ennemi. 0.5 = 50%.")]
     [SerializeField, Range(0f, 1f)] private float _javelinPlantChance = 0.5f;
 
+    [Header("=== Esquive (2b-beta, arc en main) ===")]
+    [Tooltip("Distance de l'esquive en FRACTION de case (0.5 = demi-case). Le heros glisse de " +
+             "cette fraction vers la case d'esquive, puis revient. Position logique inchangee.")]
+    [SerializeField, Range(0.1f, 1f)] private float _dodgeDistance = 0.5f;
+    [Tooltip("Duree du glissement ALLER (vers la case d'esquive), en secondes.")]
+    [SerializeField, Range(0.03f, 0.3f)] private float _dodgeOutTime = 0.08f;
+    [Tooltip("Maintien a la position d'esquive avant le retour, en secondes.")]
+    [SerializeField, Range(0f, 0.3f)] private float _dodgeHold = 0.05f;
+    [Tooltip("Duree du glissement RETOUR (vers la case d'origine), en secondes.")]
+    [SerializeField, Range(0.05f, 0.4f)] private float _dodgeBackTime = 0.16f;
+
     private HeroCombat _core;
+    private HeroSpriteAnimator _anim;    // esquive : sprites du corps
     private bool _projectileInFlight;
 
     /// <summary>Overlay de visée (arc/javelot) affiché ? Basculé par clic sur le héros,
@@ -57,6 +70,7 @@ public class HeroRangedCombat : MonoBehaviour
     {
         _core = GetComponent<HeroCombat>();
         if (_core == null) Debug.LogError("[HeroRangedCombat] HeroCombat manquant sur le GO!");
+        _anim = GetComponent<HeroSpriteAnimator>();
     }
 
     public void FireRanged(Vector2Int cell, Vector3 toWorld)
@@ -204,5 +218,170 @@ public class HeroRangedCombat : MonoBehaviour
             if (e != null && !e.IsDead && e.GridX == cell.x && e.GridY == cell.y)
                 return e;
         return null;
+    }
+
+    // =========================================================================
+    // ESQUIVE (2b-beta) — arc en main. Appelee via la facade HeroCombat.PlayDodge()
+    // depuis EnemyInstance (melee) et ProjectileLauncher (distance), a l'impact.
+    // Si une case valide existe : degats annules cote appelant, ici geometrie +
+    // mouvement + anim. Position LOGIQUE du heros inchangee (il revient a sa case).
+    // =========================================================================
+
+    // 8 directions, ordre anti-horaire : E, NE, N, NO, O, SO, S, SE.
+    private static readonly Vector2Int[] Dirs8 =
+    {
+        new Vector2Int( 1,  0), // 0 E
+        new Vector2Int( 1,  1), // 1 NE
+        new Vector2Int( 0,  1), // 2 N
+        new Vector2Int(-1,  1), // 3 NO
+        new Vector2Int(-1,  0), // 4 O
+        new Vector2Int(-1, -1), // 5 SO
+        new Vector2Int( 0, -1), // 6 S
+        new Vector2Int( 1, -1), // 7 SE
+    };
+
+    /// <summary>
+    /// Tente une esquive. true si une case valide existe (et lance le mouvement) ; false si
+    /// aucune case dispo (esquive impossible → l'appelant laisse le coup porter). 'attackerWorld'
+    /// = position monde de l'attaquant (ennemi melee ou tireur).
+    /// </summary>
+    public bool PlayDodge(Vector3 attackerWorld)
+    {
+        if (!TryComputeDodgeCell(attackerWorld, out Vector2Int target)) return false;
+        StartCoroutine(DodgeRoutine(target));
+        return true;
+    }
+
+    private bool TryComputeDodgeCell(Vector3 attackerWorld, out Vector2Int target)
+    {
+        target = default;
+        var hc = HeroController.Instance;
+        var gm = ActiveGrid.Current;
+        if (hc == null || gm == null) return false;
+
+        Vector2Int hero = hc.GridPosition;
+        Vector3 heroW = hc.transform.position;
+
+        // src = direction (8 sens) VERS l'attaquant = d'ou vient le coup.
+        int sx = Sgn(attackerWorld.x - heroW.x);
+        int sy = Sgn(attackerWorld.y - heroW.y);
+        if (sx == 0 && sy == 0) sx = 1;                 // securite (ne devrait pas arriver)
+        int srcIdx = IndexOfDir(new Vector2Int(sx, sy));
+        if (srcIdx < 0) return false;
+
+        // Les 3 cases VERS l'attaquant (src + ses 2 voisines) sont exclues. Les 5 autres sont
+        // candidates, classees par proximite avec la direction OPPOSEE a l'attaque (away = +4).
+        int awayIdx = (srcIdx + 4) % 8;
+
+        var ordered = new List<Vector2Int>(5);
+        ordered.Add(Dirs8[awayIdx]);                                      // prio 1 : pile a l'oppose
+        AddPairShuffled(ordered, (awayIdx + 1) % 8, (awayIdx + 7) % 8);   // prio 2 : les 2 autour (50/50)
+        AddPairShuffled(ordered, (awayIdx + 2) % 8, (awayIdx + 6) % 8);   // prio 3 : les 2 dernieres (50/50)
+
+        foreach (var d in ordered)
+        {
+            Vector2Int cell = hero + d;
+            if (CellOk(gm, cell)) { target = cell; return true; }
+        }
+        return false;
+    }
+
+    /// <summary>Case valide pour esquiver : en bornes + revelee + traversable (pas
+    /// montagne/eau/mur/terrain non-sol) + pas d'ennemi + pas d'arbre/decor. Les items au sol
+    /// ne genent PAS.</summary>
+    private bool CellOk(IGridContext gm, Vector2Int p)
+    {
+        if (!gm.IsInBounds(p.x, p.y)) return false;
+        var c = gm.GetCell(p.x, p.y);
+        if (c == null || !c.IsRevealed) return false;
+        if (c.IsObstacle) return false;                         // montagne / eau / terrain non-sol
+        if (c.IsEnemy) return false;                            // ennemi deja present
+        if (CellOccupancy.IsOccupied(p.x, p.y)) return false;   // arbre / rocher / decor bloquant
+        // Interieur / grotte : murs structurels (reveles mais infranchissables).
+        if ((ActiveGrid.Layer == GridLayer.Indoor || ActiveGrid.Layer == GridLayer.Underground)
+            && gm.IsBlocked(p.x, p.y)) return false;
+        return true;
+    }
+
+    private IEnumerator DodgeRoutine(Vector2Int target)
+    {
+        var hc = HeroController.Instance;
+        Vector3 origin = transform.position;
+        Vector3 full = hc != null ? hc.GridToWorld(target) : origin;
+        Vector3 dodgePos = origin + (full - origin) * Mathf.Clamp01(_dodgeDistance);
+
+        // Facing vers la direction d'esquive (sinon on garde le facing courant).
+        bool right = dodgePos.x > origin.x + 0.001f ? true
+                   : dodgePos.x < origin.x - 0.001f ? false
+                   : _core.FaceDroite;
+        _core.SetFacing(right);
+
+        Sprite[] body = _anim != null ? _anim.DodgeBody(right) : null;
+        int n = body != null ? body.Length : 0;
+        float total = Mathf.Max(0.0001f, _dodgeOutTime + _dodgeHold + _dodgeBackTime);
+
+        // ALLER (ease-out vers la case d'esquive)
+        float t = 0f;
+        while (t < _dodgeOutTime)
+        {
+            if (HeroState.HeroIsDead) yield break;
+            t += Time.deltaTime;
+            float p = Mathf.Sin(Mathf.Clamp01(t / _dodgeOutTime) * Mathf.PI * 0.5f);
+            transform.position = Vector3.Lerp(origin, dodgePos, p);
+            SetDodgeFrame(body, n, t / total);
+            yield return null;
+        }
+        transform.position = dodgePos;
+
+        // MAINTIEN
+        float h = 0f;
+        while (h < _dodgeHold)
+        {
+            if (HeroState.HeroIsDead) yield break;
+            h += Time.deltaTime;
+            SetDodgeFrame(body, n, (_dodgeOutTime + h) / total);
+            yield return null;
+        }
+
+        // RETOUR a la case d'origine
+        t = 0f;
+        while (t < _dodgeBackTime)
+        {
+            if (HeroState.HeroIsDead) yield break;
+            t += Time.deltaTime;
+            float p = Mathf.Clamp01(t / _dodgeBackTime);
+            transform.position = Vector3.Lerp(dodgePos, origin, p);
+            SetDodgeFrame(body, n, (_dodgeOutTime + _dodgeHold + t) / total);
+            yield return null;
+        }
+        transform.position = origin;
+
+        // Retour a l'idle de COMBAT de l'arme courante (porteur partage) : l'arc reste affiche,
+        // plus de dague parasite. Si le calque d'arc est vide, seul le corps « tient l'arc ».
+        if (_anim != null) _anim.ShowCombatIdle();
+        else HeroController.Instance?.SetIdleFacing(right);
+    }
+
+    private void SetDodgeFrame(Sprite[] body, int n, float progress)
+    {
+        if (_anim == null || body == null || n <= 0) return;
+        int i = Mathf.Clamp(Mathf.FloorToInt(Mathf.Clamp01(progress) * n), 0, n - 1);
+        _anim.SetBodySprite(body[i]);
+    }
+
+    // ---- utilitaires geometrie ----
+    private static int Sgn(float v) => v > 0.01f ? 1 : (v < -0.01f ? -1 : 0);
+
+    private static int IndexOfDir(Vector2Int d)
+    {
+        for (int i = 0; i < Dirs8.Length; i++)
+            if (Dirs8[i] == d) return i;
+        return -1;
+    }
+
+    private static void AddPairShuffled(List<Vector2Int> list, int idxA, int idxB)
+    {
+        if (Random.value < 0.5f) { list.Add(Dirs8[idxA]); list.Add(Dirs8[idxB]); }
+        else { list.Add(Dirs8[idxB]); list.Add(Dirs8[idxA]); }
     }
 }

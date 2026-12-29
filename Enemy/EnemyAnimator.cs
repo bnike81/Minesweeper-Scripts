@@ -128,6 +128,7 @@ public class EnemyAnimator : MonoBehaviour
         var dir = GetHeroDir();
         bool dmgDone = false;
         Coroutine recoilCo = null;
+        TurnManager.Instance?.ArmReaction();   // ouvre la tentative de parade pour CETTE attaque
 
         for (int i = 0; i < sprites.Length; i++)
         {
@@ -190,6 +191,7 @@ public class EnemyAnimator : MonoBehaviour
         float halfDuration = 0.25f;
         bool damageFired = false;
         Coroutine recoilCo = null;
+        TurnManager.Instance?.ArmReaction();   // ouvre la tentative de parade pour CETTE attaque
 
         while (t < 1f)
         {
@@ -357,6 +359,7 @@ public class EnemyAnimator : MonoBehaviour
         float lunge = _wolfAttackLunge;
         bool dmgDone = false;
         Coroutine recoilCo = null;
+        TurnManager.Instance?.ArmReaction();   // ouvre la tentative de parade pour CETTE attaque
 
         for (int i = 0; i < sprites.Length; i++)
         {

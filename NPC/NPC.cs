@@ -303,11 +303,12 @@ public class NPC : MonoBehaviour, IPointerClickHandler, IPointerEnterHandler, IP
         // Boite de dialogue
         DialogueBox.Instance?.ShowMessage(speaker, text);
 
-        // Notification HUD en complement
+        // Notification HUD en complement (toast). Type Dialogue → la ConsoleBox l'ignore
+        // (la discussion est deja dans la DialogueBox, pas de doublon dans le journal).
         EventBus.Publish(new OnNotification
         {
             Message = text,
-            Type = NotificationType.Info
+            Type = NotificationType.Dialogue
         });
     }
 

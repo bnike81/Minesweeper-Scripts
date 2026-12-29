@@ -144,7 +144,10 @@ public class HeroRevealer : MonoBehaviour
                                  Mathf.Abs(target.y - _hero.GridPosition.y));
             if (dNow > 1)
             {
-                var border = _pf.FindNearestFree(target, _hero.GridPosition, gm);
+                // R-1 : bord ALIGNE sur la ligne héros→cible (approche + saut DROITS). Si rien
+                // sur la ligne, on retombe sur l'ancien FindNearestFree (pas de régression).
+                var aligned = _pf.FindAlignedLaunchPad(_hero.GridPosition, target, gm);
+                var border = aligned ?? _pf.FindNearestFree(target, _hero.GridPosition, gm);
                 if (border != _hero.GridPosition && _pf.IsRevealed(border, gm))
                 {
                     var bpath = _pf.RunAStar(_hero.GridPosition, border, gm, _hero.GridPosition);
@@ -249,19 +252,45 @@ public class HeroRevealer : MonoBehaviour
 
             if (distToTarget <= maxJump && jump != null)
             {
-                jump.TryJump(_hero.GridPosition, target, gm);
-                // La fin de Revealing sera gere par HeroJump a l atterrissage
-                // (ou on peut le faire ici si HeroJump ne gere pas la SM)
-                hs?.TryTransition(HeroPhase.Idle, "ApproachAndReveal fin (jump lance)");
+                // Le saut-révélation EST une action de tour, au même titre qu'un déplacement.
+                // On ATTEND sa fin réelle (saut + rebond éventuel sur ennemi) comme le fait
+                // HeroMover, puis on publie OnHeroActionComplete → le tour ennemi se déclenche.
+                // Avant, ce TryJump était « fire-and-forget » sans publication : le tour ne
+                // passait jamais après un saut-révélation (ennemis muets).
+                bool launched = jump.TryJump(_hero.GridPosition, target, gm);
+                if (launched)
+                    yield return new WaitUntil(() => jump == null || !jump.IsJumping);
+
+                hs?.TryTransition(HeroPhase.Idle, "ApproachAndReveal fin (jump termine)");
+
+                // Clôture de l'action. PAS si le héros est mort au rebond : DeathSequence a
+                // déjà pris la main (combat interrompu) — republier relancerait le combat.
+                if (TurnManager.Instance != null
+                    && (PlayerStats.Instance == null || PlayerStats.Instance.IsAlive))
+                    EventBus.Publish(new OnHeroActionComplete());
             }
             else
             {
-                EventBus.Publish(new OnNotification
+                // R-2 : révélation par sauts ENCHAÎNÉS. La cible non révélée n'est pas à portée
+                // d'un seul saut depuis ici, mais peut l'être via marche + sauts (par-dessus des
+                // bandes, en atterrissant sur des cases/trous DÉJÀ RÉVÉLÉS) jusqu'à un launchpad,
+                // puis un dernier saut-révélation. ExecuteMixedPath gère ses propres phases + le
+                // signal de fin, donc on sort de Revealing avant de lui déléguer.
+                var revealPath = _pf.RunAStarReveal(_hero.GridPosition, target, gm, _hero.GridPosition);
+                if (revealPath != null && revealPath.Count > 0)
                 {
-                    Message = "Trop loin pour sauter !",
-                    Type = NotificationType.Warning
-                });
-                hs?.TryTransition(HeroPhase.Idle, "ApproachAndReveal fin (trop loin)");
+                    hs?.TryTransition(HeroPhase.Idle, "ApproachAndReveal -> R-2 (chemin enchaine)");
+                    yield return StartCoroutine(_mover.RunMixedPath(_hero.GridPosition, revealPath, gm));
+                }
+                else
+                {
+                    EventBus.Publish(new OnNotification
+                    {
+                        Message = "Trop loin pour sauter !",
+                        Type = NotificationType.Warning
+                    });
+                    hs?.TryTransition(HeroPhase.Idle, "ApproachAndReveal fin (trop loin)");
+                }
             }
         }
     }

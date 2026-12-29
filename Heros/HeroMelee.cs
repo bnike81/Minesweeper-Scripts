@@ -46,8 +46,8 @@ public class HeroMelee : MonoBehaviour
     private HeroSpriteAnimator _anim;       // animation (vers le bas)
 
     private bool _useAttack2Next = false;
-    private Sprite _combatIdleBody = null;
-    private Sprite _combatIdleWeapon = null;
+    // L'idle de combat (corps + calque) vit desormais dans HeroSpriteAnimator (porteur PARTAGE,
+    // agnostique de l'arme). HeroMelee l'alimente a la degaine epee via _anim.SetCombatIdle(...).
     private EnemyInstance _currentEnemy;
     private Coroutine _activeHitCoroutine;
 
@@ -99,6 +99,11 @@ public class HeroMelee : MonoBehaviour
         if (_combat == null || _anim == null) return;
         if (HeroState.HeroIsDead) return;
 
+        // S4 : AUCUNE dégaine/rengaine auto pendant la fatigue (boucle OU sortie). L'indicateur
+        // change au début du tour ennemi (RecomputeThreat) et déclenchait une dégaine par-dessus
+        // l'anim de fatigue. Épuisé, on reste sur l'anim de fatigue et on subit l'attaque.
+        if (_anim.FatigueOwnsBody) return;
+
         // C1 (fix traversée) : AUCUNE dégaine/rengaine pendant un DÉPLACEMENT ou un SAUT.
         // Traverser un radius ennemi en courant ne doit rien dégainer (sinon les deux anims se
         // superposent). La décision se prend à l'ARRIVÉE (fin de déplacement → HeroMover ;
@@ -127,6 +132,25 @@ public class HeroMelee : MonoBehaviour
         _drawSheatheCo = StartCoroutine(routine);
     }
 
+    /// <summary>S4 — appelé en FIN d'anim de sortie d'épuisement (HeroSpriteAnimator) : si on est
+    /// encore en confrontation et l'épée est sélectionnée, rejoue la DÉGAINE (anim) pour retrouver
+    /// l'arme ; sinon idle. C'est la seule dégaine autorisée dans le flux de fatigue (OnThreatChanged
+    /// est bloqué tant que FatigueOwnsBody).</summary>
+    public void DrawAfterFatigue()
+    {
+        if (HeroState.HeroIsDead) return;
+        if (_combat == null) _combat = GetComponent<HeroCombat>();
+        if (_combat == null || _anim == null) return;
+
+        bool confront = TurnManager.Instance != null && TurnManager.Instance.IsActive;
+        if (confront && _combat.CurrentWeapon == HeroWeapon.Sword)
+            StartDrawSheathe(AutoDrawSword());          // dégaine épée animée
+        else if (_combat.IsInCombat)
+            ShowIdle();                                 // arc/javelot en combat : repos de combat
+        else
+            HeroController.Instance?.SetIdleSprite();    // hors confrontation : idle
+    }
+
     /// Dégaine autonome de l'épée (sans attaque). Rend le héros "en combat", arme visible.
     private IEnumerator AutoDrawSword()
     {
@@ -139,8 +163,7 @@ public class HeroMelee : MonoBehaviour
         Sprite[] drawWeapon = _anim.WeaponArr(_combat.FaceDroite, w => w.drawRight, w => w.drawLeft);
         yield return StartCoroutine(_anim.PlayAnim(drawBody, drawWeapon, _anim.DrawFrameTime));
 
-        _combatIdleBody = _anim.GetLast(drawBody);
-        _combatIdleWeapon = _anim.GetLast(drawWeapon);
+        _anim.SetCombatIdle(_anim.GetLast(drawBody), _anim.GetLast(drawWeapon));
         ShowIdle();
 
         _combat.SetLocked(false);
@@ -201,8 +224,7 @@ public class HeroMelee : MonoBehaviour
         Sprite[] drawWeapon = _anim.WeaponArr(_combat.FaceDroite, w => w.drawRight, w => w.drawLeft);
         yield return StartCoroutine(_anim.PlayAnim(drawBody, drawWeapon, _anim.DrawFrameTime));
 
-        _combatIdleBody = _anim.GetLast(drawBody);
-        _combatIdleWeapon = _anim.GetLast(drawWeapon);
+        _anim.SetCombatIdle(_anim.GetLast(drawBody), _anim.GetLast(drawWeapon));
         ShowIdle();
         onDone?.Invoke();
     }
@@ -277,6 +299,15 @@ public class HeroMelee : MonoBehaviour
             yield break;
         }
 
+        // P2 : pendant un saut/rebond, le flinch normal ne joue PAS — c'est l'animation de REBOND
+        // (HeroJump) qui sert de hurt pour la projection sur ennemi. On laisse donc les degats
+        // s'appliquer (PlayerStats) mais on n'affiche aucune frame de hurt par-dessus le rebond.
+        if (HeroJump.Instance != null && HeroJump.Instance.IsJumping)
+        {
+            _activeHitCoroutine = null;
+            yield break;
+        }
+
         var hs = HeroState.Instance;
         bool smOwned = false;
         if (hs != null && hs.SM != null)
@@ -284,10 +315,15 @@ public class HeroMelee : MonoBehaviour
 
         bool lookRight = attackFromRight;
 
-        // Un seul heurt de corps. Armé → on ajoute le calque arme ; désarmé → corps seul.
+        // S4 : si le héros est ÉPUISÉ, le hurt COUPE la boucle respiration (on la relancera
+        // à la fin). Dans cet état on affiche le heurt corps seul (pas d'arme tenue).
+        bool fatigued = _anim.IsFatigued;
+        if (fatigued) _anim.SuspendFatigueForHurt();
+
+        // Un seul heurt de corps. Armé → on ajoute le calque arme ; désarmé/épuisé → corps seul.
         Sprite[] body = _anim.SwordHit(lookRight);
         Sprite[] weapon;
-        if (_combat.IsInCombat)
+        if (_combat.IsInCombat && !fatigued)
         {
             weapon = _anim.WeaponArr(lookRight, w => w.hitRight, w => w.hitLeft);
             _anim.SetWeaponVisible(true);
@@ -296,7 +332,7 @@ public class HeroMelee : MonoBehaviour
         {
             weapon = null;
             _anim.SetWeaponVisible(false);
-            _anim.WeaponOut = false; // le heurt désarmé range la pose de sélection
+            if (!_combat.IsInCombat) _anim.WeaponOut = false; // heurt désarmé range la pose
         }
 
         int n = body != null ? body.Length : 0;
@@ -306,8 +342,13 @@ public class HeroMelee : MonoBehaviour
             yield return new WaitForSeconds(_anim.HitFrameTime);
         }
 
-        // Restaurer l idle
-        if (_combat.IsInCombat)
+        // Restaurer l idle — ou RELANCER la boucle respiration si toujours épuisé (S4).
+        if (_anim.IsFatigued)
+        {
+            if (_combat.IsInCombat) _combat.SetFacing(attackFromRight);
+            _anim.ResumeFatigueLoop();
+        }
+        else if (_combat.IsInCombat)
         {
             _combat.SetFacing(attackFromRight);
             ShowIdle();
@@ -365,6 +406,13 @@ public class HeroMelee : MonoBehaviour
         if (_combat.IsAnimating) return;
         if (enemy == null || enemy.IsDead) return;
 
+        // S5 : l'attaque passe par le compteur « 1re action gratuite / suivantes payantes ».
+        // En combo déplacement+attaque, le déplacement a déjà incrémenté le compteur → l'attaque
+        // paie 1 ; en 1re action (attaque adjacente directe), elle est gratuite. À 0, on n'attaque
+        // pas (le héros est de toute façon bloqué par l'épuisement).
+        if (StaminaManager.Instance != null && !StaminaManager.Instance.ConsumeAttack())
+            return;
+
         _currentEnemy = enemy;
         UpdateFacing(enemy);
 
@@ -405,8 +453,7 @@ public class HeroMelee : MonoBehaviour
         Sprite[] drawWeapon = _anim.WeaponArr(_combat.FaceDroite, w => w.drawRight, w => w.drawLeft);
         yield return StartCoroutine(_anim.PlayAnim(drawBody, drawWeapon, _anim.DrawFrameTime));
 
-        _combatIdleBody = _anim.GetLast(drawBody);
-        _combatIdleWeapon = _anim.GetLast(drawWeapon);
+        _anim.SetCombatIdle(_anim.GetLast(drawBody), _anim.GetLast(drawWeapon));
         ShowIdle();
 
         yield return StartCoroutine(RunAttack(enemy));
@@ -549,9 +596,7 @@ public class HeroMelee : MonoBehaviour
         var hsDead = HeroState.Instance;
         if (hsDead != null && hsDead.IsDead) { _combat.ShowDeadIdle(); return; }
 
-        _anim.SetBodySprite(_combatIdleBody);
-        _anim.SetWeaponVisible(true);
-        _anim.SetWeaponSprite(_combatIdleWeapon);
+        _anim.ShowCombatIdle();   // porteur partage : affiche l'arme COURANTE (epee/arc/javelot)
     }
 
     // =========================================================================

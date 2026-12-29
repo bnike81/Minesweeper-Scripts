@@ -55,6 +55,10 @@ public class HeroPoses : MonoBehaviour
     /// <summary>La chute mortelle est-elle en train de jouer ?</summary>
     public bool IsPlayingDeath { get; private set; }
 
+    /// <summary>Duree d'une frame de l'anim de mort (Earth Dead). Lu par HeroJump pour
+    /// synchroniser le mouvement du rebond-mortel avec la 6e frame (contact sol).</summary>
+    public float DeathFrameTime => _deathFrameTime;
+
     /// <summary>Le heros dort-il ? Garde : empeche ShowIdle de relever le dormeur.</summary>
     public bool IsSleeping { get; private set; }
 

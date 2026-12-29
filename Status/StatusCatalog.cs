@@ -59,6 +59,12 @@ public static class StatusCatalog
     /// <summary>Dissimulé : n est plus perçu par les ennemis. C est le fumigène, côté héros.</summary>
     public const string Dissimulation = "dissimulation";
 
+    /// <summary>Épuisé : plus d endurance (stamina 0). Ne peut plus agir — déplacement,
+    /// attaque, esquive, parade, objets déployables — seuls les consommables restent
+    /// (à brancher quand le système d items existera). C est StaminaManager qui pose et
+    /// retire ce statut selon la valeur d endurance ; voir l en-tête de BuildBuiltIn.</summary>
+    public const string Epuise = "epuise";
+
     // =========================================================================
     // Accès
     // =========================================================================
@@ -74,6 +80,9 @@ public static class StatusCatalog
 
     /// <summary>Définition de la dissimulation (fumigène, côté héros).</summary>
     public static StatusEffectData DissimulationData => Get(Dissimulation);
+
+    /// <summary>Définition de l épuisement (endurance à 0).</summary>
+    public static StatusEffectData EpuiseData => Get(Epuise);
 
     /// <summary>
     /// Définition d un statut par son identifiant : l asset de
@@ -197,6 +206,28 @@ public static class StatusCatalog
                     blocksAction: false,
                     blocksPerception: false,
                     hidesBearer: true);
+
+            // ─── ÉPUISÉ : endurance à 0 (chantier stamina S3) ─────────────────
+            //
+            // durationTurns = 0, donc PERMANENT jusqu au retrait explicite — et c est
+            // le RETRAIT qui porte la règle, exactement comme la cécité/dissimulation :
+            // StaminaManager POSE ce statut quand l endurance tombe à 0 (à la fin d une
+            // action, point sûr hors déplacement) et le RETIRE dès qu un point est
+            // régénéré (tour ennemi, timer libre, repos, futur consommable). La fatigue
+            // ne s en va donc QU APRÈS avoir regagné de l endurance — ce qui est la règle
+            // voulue, et non un compte à rebours.
+            //
+            // blocksAction = true : pilote le verrou de la FSM (HeroPhase.Trapped) via
+            // StatusHolder.RefreshActionLock — déplacement, attaque, esquive, parade et
+            // objets déployables bloqués d un seul coup. Les consommables (pommes…)
+            // devront être autorisés malgré ce verrou quand ce système existera.
+            case Epuise:
+                return Make(
+                    id: Epuise,
+                    displayName: "Épuisé",
+                    durationTurns: 0,
+                    blocksAction: true,
+                    blocksPerception: false);
 
             default:
                 return null;

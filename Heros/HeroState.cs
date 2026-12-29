@@ -111,7 +111,11 @@ public class HeroState : MonoBehaviour
     ///
     /// Le verrou est ici, au seul passage que tous ces chemins traversent deja.
     /// </summary>
-    public bool IsBlocked => IsDead || IsUILocked || IsJumping;
+    // S3 (fatigue) : on ajoute le STATUT bloquant (épuisé, entrave) à la barrière centrale.
+    // Déplacement, attaque, déploiement et changement d arme passent tous par CanMove → IsBlocked ;
+    // les gater ici règle le cas « épuisé qui pouvait rejouer après un flinch » d un seul endroit,
+    // sans dépendre de la phase Trapped ni du flag _isUILocked (remis à false au retour en Idle).
+    public bool IsBlocked => IsDead || IsUILocked || IsJumping || StatusHolder.HeroActionsBlocked;
 
     /// <summary>
     /// 6k1c — la meme verite, sous forme statique.

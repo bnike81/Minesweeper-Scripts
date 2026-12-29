@@ -32,6 +32,14 @@ public class HeroJump : MonoBehaviour
     [SerializeField, Range(0.3f, 1.5f)] private float _jumpDuration = 0.65f;
     [SerializeField, Range(0.03f, 0.15f)] private float _frameTime = 0.07f;
 
+    [Header("=== Rebond sur ennemi (8 frames) ===")]
+    [SerializeField] private Sprite[] _bounceRight = new Sprite[8];
+    [SerializeField] private Sprite[] _bounceLeft = new Sprite[8];
+    [Tooltip("Hauteur de l'arc en cloche du rebond.")]
+    [SerializeField, Range(0.2f, 3f)] private float _bounceArcHeight = 1.0f;
+    [Tooltip("Duree totale du rebond (les 8 frames) ; fin au centre de la case a la 8e frame.")]
+    [SerializeField, Range(0.2f, 1.5f)] private float _bounceDuration = 0.5f;
+
     public bool IsJumping { get; private set; } = false;
     public int MaxJumpDistance => _maxJumpDistance;
 
@@ -220,6 +228,14 @@ public class HeroJump : MonoBehaviour
         IsJumping = true;
         if (_hero != null) _hero.IsLocked = true;
 
+        // S5 : le SAUT est une action — gratuit hors confrontation, payant en confrontation
+        // (même compteur « 1re action gratuite » que déplacement/attaque). Perçu = case de départ
+        // OU d'arrivée dans un rayon. On ne modifie PAS la navigation du saut : on ne fait que
+        // consommer (le saut a déjà été décidé par le pathfinding gelé).
+        var tmJ = TurnManager.Instance;
+        bool jumpPerceived = tmJ != null && (tmJ.HeroPerceived || tmJ.IsCellPerceived(landing));
+        StaminaManager.Instance?.ConsumeJump(jumpPerceived);
+
         // ─── C1-c : en combat, RENGAINER avant de bondir (pas de saut arme en main) ───
         // Le déplacement jusqu'à la case de saut s'est fait épée en main (C1-b) ; ici,
         // arrivé à la case, on rengaine puis on bondit — que l'on soit encore en
@@ -296,7 +312,49 @@ public class HeroJump : MonoBehaviour
         }
         if (_hero != null) _hero.SetGridPosition(landing);
 
+        // ─── P1 : REBOND sur ennemi ──────────────────────────────────────────
+        // L'atterrissage sur une case ENNEMIE est impossible : on ne reste pas dessus.
+        // On choisit une case adjacente a l'ennemi (2 passes : revelees d'abord, sinon non
+        // revelees — ordre directionnel oppose au saut), on prend 1 demi-coeur, et on y
+        // repositionne le heros. (P1 = instantane ; l'arc en cloche viendra en P2, l'alerte en P3.)
+        var arriveCell = gm.GetCell(landing.x, landing.y);
+        bool landedOnEnemy = (arriveCell != null && arriveCell.IsEnemy) || EnemyAtCell(landing) != null;
+        if (landedOnEnemy
+            && TryComputeBounceCell(landing, landing - from, gm, out Vector2Int bounce))
+        {
+            // Rebond MORTEL uniquement : si le 1/2 coeur va tuer (CurrentHalves <= 1), on commet
+            // la case logique sur 'bounce' AVANT de publier le coup fatal. DeathSequence lit
+            // heros.GridPosition SYNCHRONIQUEMENT pendant ce Publish (via OnPlayerDied) pour
+            // enregistrer le skull ; sans ce commit il lirait encore 'landing' (la case de
+            // l'ennemi) et le skull tomberait une case a cote du cadavre. Rebond NON mortel :
+            // inchange — la case logique est commise en fin de BounceAnim, comme avant.
+            if (PlayerStats.Instance != null && PlayerStats.Instance.CurrentHalves <= 1
+                && _hero != null)
+                _hero.SetGridPosition(bounce);
+
+            // 1 demi-coeur. Le REBOND est le hurt → le flinch normal est supprime pendant le
+            // saut (garde IsJumping dans HeroMelee.PlayHitAnimation) ; la notif « -1/2 PV » reste.
+            EventBus.Publish(new OnPlayerDamaged { DamageHalfHearts = 1, CurrentHP = 0, MaxHP = 0 });
+
+            // P2 : animation de rebond (8 frames, arc en cloche) de la case ennemie vers la case
+            // choisie ; fin au CENTRE a la 8e frame, revelation a l'arrivee si non revelee.
+            yield return StartCoroutine(BounceAnim(landing, bounce, gm));
+        }
+        // ─── fin P1/P2 ───────────────────────────────────────────────────────
+
         IsJumping = false;
+
+        // Si le heros est MORT (rebond mortel), on NE touche a RIEN : l'anim Earth Dead
+        // (DeathAnimation) joue encore ses 2 dernieres frames en place, puis pose le cadavre.
+        // RestoreIdleSprite / retour Idle / dégaine l'ecraseraient — on sort donc ici.
+        bool heroDead = HeroState.HeroIsDead
+                        || (PlayerStats.Instance != null && !PlayerStats.Instance.IsAlive);
+        if (heroDead)
+        {
+            if (_hero != null) _hero.IsLocked = false;
+            yield break;
+        }
+
         if (_hero != null)
         {
             _hero.IsLocked = false;
@@ -379,5 +437,196 @@ public class HeroJump : MonoBehaviour
         var grid = ActiveGrid.Current;
         if (grid != null) return grid.GridToWorld(p.x, p.y, -0.5f);
         return new Vector3(p.x * _cellStep, p.y * _cellStep, -0.5f);
+    }
+
+    // =========================================================================
+    // P2 — Animation de REBOND (8 frames + arc en cloche) de la case ennemie vers
+    // la case de projection. Fin exactement au CENTRE de la case a la 8e frame.
+    // Joue PENDANT IsJumping (le flinch normal est donc supprime cote HeroMelee).
+    // =========================================================================
+
+    private Sprite[] GetBounceSprites(Vector2Int dir)
+        => dir.x >= 0 ? _bounceRight : _bounceLeft;
+
+    private IEnumerator BounceAnim(Vector2Int fromCell, Vector2Int toCell, IGridContext gm)
+    {
+        Vector3 start = GridToWorld(fromCell);
+        Vector3 end = GridToWorld(toCell);
+
+        // ─── Mort au rebond : le ½ coeur a tue le heros → l'anim « Earth Dead » (HeroPoses)
+        // REMPLACE les sprites du rebond. On ne pilote alors QUE le mouvement (arc), SANS
+        // toucher au sprite (Earth Dead l'a en main), et on synchronise pour atterrir
+        // (contact sol) a la 6e frame d'Earth Dead. Les 2 dernieres frames (rebond au sol)
+        // se jouent ENSUITE, en place, par DeathAnimation. Temps reel : DeathAnimation tourne
+        // en WaitForSecondsRealtime. ───
+        bool dying = (PlayerStats.Instance != null && !PlayerStats.Instance.IsAlive)
+                     || (HeroCombat.Instance != null && HeroCombat.Instance.IsPlayingDeath);
+        if (dying)
+        {
+            float dfT = HeroCombat.Instance != null ? HeroCombat.Instance.DeathFrameTime : 0.12f;
+            float moveDur = Mathf.Max(0.05f, 6f * dfT);   // frames 1..6 → contact sol a la 6e
+            float e = 0f;
+            while (e < moveDur)
+            {
+                e += Time.unscaledDeltaTime;
+                float tt = Mathf.Clamp01(e / moveDur);
+                float arc = Mathf.Sin(tt * Mathf.PI) * _bounceArcHeight;   // retombe au sol a la fin
+                var p = Vector3.Lerp(start, end, tt);
+                p.y += arc; p.z = -0.5f;
+                if (_hero != null) _hero.transform.position = p;
+                yield return null;
+            }
+            LandAndReveal(toCell, gm);
+            yield break;   // frames 7-8 (rebond au sol) jouees par DeathAnimation, en place
+        }
+
+        var sprites = GetBounceSprites(toCell - fromCell);
+        float dur = Mathf.Max(0.05f, _bounceDuration);
+        int frame = -1;
+        float elapsed = 0f;
+
+        while (elapsed < dur)
+        {
+            elapsed += Time.deltaTime;
+            float t = Mathf.Clamp01(elapsed / dur);
+
+            // 8 frames (0..7) etalees sur la duree.
+            int targetFrame = Mathf.Min((int)(t * 8f), 7);
+            if (targetFrame != frame)
+            {
+                frame = targetFrame;
+                if (sprites != null && frame < sprites.Length && sprites[frame] != null && _heroSR != null)
+                    _heroSR.sprite = sprites[frame];
+            }
+
+            // Arc en cloche sur TOUT le rebond ; deplacement lineaire vers le centre de la case.
+            float arcY = Mathf.Sin(t * Mathf.PI) * _bounceArcHeight;
+            var pos = Vector3.Lerp(start, end, t);
+            pos.y += arcY;
+            pos.z = -0.5f;
+            if (_hero != null) _hero.transform.position = pos;
+
+            yield return null;
+        }
+
+        // 8e frame : pile au CENTRE de la case de destination (+ revelation a l'arrivee).
+        LandAndReveal(toCell, gm);
+    }
+
+    /// <summary>Pose le heros au CENTRE de 'toCell' (transform + case logique) et revele la case
+    /// si besoin. Queue commune aux deux branches de BounceAnim (rebond vivant / mortel).</summary>
+    private void LandAndReveal(Vector2Int toCell, IGridContext gm)
+    {
+        if (_hero != null)
+        {
+            _hero.transform.position = GridToWorld(toCell);
+            _hero.SetGridPosition(toCell);
+        }
+        var c = gm != null ? gm.GetCell(toCell.x, toCell.y) : null;
+        if (c != null && !c.IsRevealed) gm.RevealCell(toCell.x, toCell.y);
+    }
+
+    // =========================================================================
+    // P1 — REBOND sur ennemi : geometrie du choix de case (voisins de l'ennemi).
+    // 8 directions, ordre anti-horaire : E, NE, N, NO, O, SO, S, SE.
+    // =========================================================================
+
+    private static readonly Vector2Int[] Dirs8 =
+    {
+        new Vector2Int( 1,  0), // 0 E
+        new Vector2Int( 1,  1), // 1 NE
+        new Vector2Int( 0,  1), // 2 N
+        new Vector2Int(-1,  1), // 3 NO
+        new Vector2Int(-1,  0), // 4 O
+        new Vector2Int(-1, -1), // 5 SO
+        new Vector2Int( 0, -1), // 6 S
+        new Vector2Int( 1, -1), // 7 SE
+    };
+
+    private static int Sgn(int v) => v > 0 ? 1 : (v < 0 ? -1 : 0);
+
+    private static int DirIndex(Vector2Int d)
+    {
+        for (int i = 0; i < Dirs8.Length; i++)
+            if (Dirs8[i] == d) return i;
+        return -1;
+    }
+
+    /// <summary>Ennemi (vivant) present sur la case ? Lit EnemyInstance.All, donc valable MEME
+    /// sur une case non revelee → on evite ainsi les ennemis caches au rebond.</summary>
+    private EnemyInstance EnemyAtCell(Vector2Int cell)
+    {
+        foreach (var e in EnemyInstance.All)
+            if (e != null && !e.IsDead && e.GridX == cell.x && e.GridY == cell.y)
+                return e;
+        return null;
+    }
+
+    /// <summary>Case ou le heros peut etre PROJETE : en bornes, pas obstacle, pas de mur interieur,
+    /// pas d'occupant (arbre/deco), et AUCUN ennemi (meme cache). Les cases NON REVELEES sont
+    /// permises (revelees en tombant) — la revelation n'est donc PAS exigee ici.</summary>
+    private bool BounceCellOk(IGridContext gm, Vector2Int p)
+    {
+        if (gm == null || !gm.IsInBounds(p.x, p.y)) return false;
+        var c = gm.GetCell(p.x, p.y);
+        if (c == null) return false;
+        if (c.IsObstacle) return false;                        // montagne / eau / terrain non-sol
+        if (CellOccupancy.IsOccupied(p.x, p.y)) return false;  // arbre / rocher / deco bloquant
+        // Ennemi exclu, MEME cache : c.IsEnemy lit le CONTENU de la case (pose a la generation),
+        // donc vaut avant revelation — alors qu'EnemyInstance.All ne liste que les ennemis deja
+        // reveles. On garde EnemyAtCell en complement (objet vivant sur la case).
+        if (c.IsEnemy || EnemyAtCell(p) != null) return false;
+        if ((ActiveGrid.Layer == GridLayer.Indoor || ActiveGrid.Layer == GridLayer.Underground)
+            && gm.IsBlocked(p.x, p.y)) return false;           // mur interieur / grotte
+        return true;
+    }
+
+    /// <summary>
+    /// P1 — Choisit la case de projection autour de l'ennemi (enemyCell), selon la direction du
+    /// saut (jumpDir). Ordre directionnel centre sur l'OPPOSE du saut (away = +4), puis les paires
+    /// encadrantes en 50/50, jusqu'a couvrir les 8 cases. DEUX passes : d'abord les cases deja
+    /// REVELEES (preference, on ne revele rien), sinon les NON REVELEES (revelees a l'arrivee).
+    /// </summary>
+    private bool TryComputeBounceCell(Vector2Int enemyCell, Vector2Int jumpDir, IGridContext gm, out Vector2Int target)
+    {
+        target = default;
+        if (gm == null) return false;
+
+        int jx = Sgn(jumpDir.x), jy = Sgn(jumpDir.y);
+        if (jx == 0 && jy == 0) jx = 1;             // securite
+        int jIdx = DirIndex(new Vector2Int(jx, jy));
+        if (jIdx < 0) return false;
+        int away = (jIdx + 4) % 8;                  // oppose au saut = case preferee
+
+        // Ordre : oppose, puis +-1, +-2, +-3 (50/50 chacune), puis la direction du saut (+4).
+        var order = new System.Collections.Generic.List<int>(8);
+        order.Add(away);
+        AddPairShuffled(order, (away + 1) % 8, (away + 7) % 8);
+        AddPairShuffled(order, (away + 2) % 8, (away + 6) % 8);
+        AddPairShuffled(order, (away + 3) % 8, (away + 5) % 8);
+        order.Add((away + 4) % 8);
+
+        // Passe 1 : cases valides DEJA REVELEES (preference, ordre directionnel).
+        foreach (int idx in order)
+        {
+            Vector2Int cell = enemyCell + Dirs8[idx];
+            if (!BounceCellOk(gm, cell)) continue;
+            var c = gm.GetCell(cell.x, cell.y);
+            if (c != null && c.IsRevealed) { target = cell; return true; }
+        }
+        // Passe 2 : cases valides NON revelees (on en atteint une seulement s'il n'y a aucune
+        // revelee ci-dessus) — on la revelera a l'arrivee.
+        foreach (int idx in order)
+        {
+            Vector2Int cell = enemyCell + Dirs8[idx];
+            if (BounceCellOk(gm, cell)) { target = cell; return true; }
+        }
+        return false;
+    }
+
+    private static void AddPairShuffled(System.Collections.Generic.List<int> list, int a, int b)
+    {
+        if (Random.value < 0.5f) { list.Add(a); list.Add(b); }
+        else { list.Add(b); list.Add(a); }
     }
 }

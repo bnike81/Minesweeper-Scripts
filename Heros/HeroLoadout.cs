@@ -211,8 +211,11 @@ public class HeroLoadout : MonoBehaviour
         // en restaurant l'item memorise, la 2e CYCLE dans cette categorie) :
         //   E -> armes  : focus Armes si on est en Objets, sinon cycle l'arme suivante.
         //   F -> objets : focus Objets si on est en Armes, sinon cycle l'objet suivant.
+        // S3 (fatigue) : épuisé → aucune sélection/changement d arme ni d objet (touches E/F).
+        // SwitchWeapon() est déjà verrouillé via CanSwitchNow→CanMove, mais la bascule de
+        // catégorie et le cycle d objet ne passent pas par là : on gate l entrée d un coup ici.
         var kb = Keyboard.current;
-        if (kb != null)
+        if (kb != null && !StatusHolder.HeroActionsBlocked)
         {
             if (kb[Key.E].wasPressedThisFrame)
             {
@@ -329,6 +332,10 @@ public class HeroLoadout : MonoBehaviour
         var drawLayer = LayerArr(layer2, right, s => s.drawRight, s => s.drawLeft);
         _anim.SetWeaponVisible(true);
         yield return StartCoroutine(_anim.PlayAnim(drawBody, drawLayer, _anim.DrawFrameTime));
+        // Idle de combat partage = pose « arme en main » de l'arme COURANTE (corps + calque).
+        _anim.SetCombatIdle(_anim.GetLast(drawBody), _anim.GetLast(drawLayer));
+        // Point 5 : la COURSE en combat suit desormais le set de l'arme COURANTE (ici layer2).
+        _anim.SetCurrentWeaponSet(layer2);
     }
 
     private IEnumerator DrawObjectMemorized(bool right)
@@ -673,6 +680,10 @@ public class HeroLoadout : MonoBehaviour
         var drawLayer = LayerArr(layer2, right, s => s.drawRight, s => s.drawLeft);
         _anim.SetWeaponVisible(true);
         yield return StartCoroutine(_anim.PlayAnim(drawBody, drawLayer, _anim.DrawFrameTime));
+        // Idle de combat partage = pose « arme en main » de l'arme COURANTE (corps + calque).
+        _anim.SetCombatIdle(_anim.GetLast(drawBody), _anim.GetLast(drawLayer));
+        // Point 5 : la COURSE en combat suit desormais le set de l'arme COURANTE (ici layer2).
+        _anim.SetCurrentWeaponSet(layer2);
         _anim.WeaponOut = true;
 
         _combat.SetLocked(false);

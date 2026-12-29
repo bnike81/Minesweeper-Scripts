@@ -64,6 +64,13 @@ public class ProjectileLauncher : MonoBehaviour
             onHit?.Invoke();
             yield break;
         }
+
+        // ── Réaction (parade/esquive à distance) : on OUVRE la tentative dès le lancement du
+        // projectile ENNEMI (flèche OU javelot). Sans cet armement, hors cheat, la tentative
+        // ne s'arme jamais → impossible de parer une flèche (épée) ou d'esquiver (arc) un tir.
+        // Les projectiles du héros (HeroArrow/HeroJavelin) ne sont pas concernés. ──
+        if (type == ProjectileType.Arrow || type == ProjectileType.Javelin)
+            TurnManager.Instance?.ArmReaction();
         if (data.sprite == null)
         {
             Debug.LogError("[Projectile] Sprite null pour " + type
@@ -161,6 +168,15 @@ public class ProjectileLauncher : MonoBehaviour
             yield break;                                       // pas de degats, pas d impact normal
         }
 
+        // ── Esquive (2b-beta) : ARC en main → le heros se decale et EVITE le projectile ──
+        // Vaut pour les fleches ET les javelots ennemis (on peut tout esquiver). Degats annules ;
+        // le projectile continue sa route et impacte le sol la ou le heros etait (pas de deviation).
+        if (!hitDone && TryEsquive(type, from, to))
+        {
+            hitDone = true;
+            onHit?.Invoke();                                   // resolu → le tour peut finir
+        }
+
         // Infliger degats
         if (!hitDone)
         {
@@ -194,7 +210,33 @@ public class ProjectileLauncher : MonoBehaviour
 
         EventBus.Publish(new OnNotification
         {
-            Message = "Fleche paree !",
+            Message = "Héros pare la flèche !",
+            Type = NotificationType.Damage
+        });
+        return true;
+    }
+
+    /// <summary>
+    /// 2b-beta (ranged) : le projectile ennemi est-il esquive MAINTENANT ?
+    /// ARC en main + clic droit dans la fenetre d'esquive + une case valide dispo. Vaut pour les
+    /// fleches ET les javelots ennemis (pas les projectiles du heros). Consomme la tentative des
+    /// que l'arc clique dans la fenetre ; si aucune case n'est dispo, l'esquive echoue et le coup
+    /// porte (pas de repli parade). 'from' = position du tireur.
+    /// </summary>
+    private bool TryEsquive(ProjectileType type, Vector3 from, Vector3 to)
+    {
+        if (type == ProjectileType.HeroArrow || type == ProjectileType.HeroJavelin) return false;
+        var hc = HeroCombat.Instance;
+        if (hc == null || hc.CurrentWeapon != HeroWeapon.Bow) return false;
+        var tm = TurnManager.Instance;
+        if (tm == null || !tm.ConsumeReaction(tm.EsquiveWindowSeconds)) return false;
+
+        if (!hc.PlayDodge(from))   // aucune case valide → esquive impossible → le coup porte
+            return false;
+
+        EventBus.Publish(new OnNotification
+        {
+            Message = "Héros esquive le tir !",
             Type = NotificationType.Damage
         });
         return true;

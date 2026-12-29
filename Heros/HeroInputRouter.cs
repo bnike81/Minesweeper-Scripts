@@ -106,6 +106,13 @@ public class HeroInputRouter : MonoBehaviour
             return;
         }
 
+        // S3 (fatigue) : si un statut bloque les actions (épuisé) et qu on n est PAS dans un piège
+        // (géré juste au-dessus par le débattement), AUCUN clic gauche ne doit agir — ni bascule
+        // d overlay visée/pose (plus bas, AVANT CanMove), ni déplacement/reveal. Même emplacement
+        // et même forme que les barrières Mort / Dormance ci-dessus. Les consommables (à venir)
+        // auront leur propre entrée et ne passeront pas par ici.
+        if (StatusHolder.HeroActionsBlocked) return;
+
         // Clic sur le HÉROS = bascule de l'overlay. Autorisé À TOUT MOMENT (même tour ennemi,
         // indépendant de CanMove) :
         //   - catégorie Armes (arc/javelot) -> overlay de visée

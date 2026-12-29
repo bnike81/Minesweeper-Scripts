@@ -120,6 +120,26 @@ public class StatusHolder : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Le héros a-t-il un statut qui BLOQUE ses actions (épuisé, entrave) ? Source de vérité
+    /// unique pour « le héros ne peut rien faire ». Lu à chaque frame (HeroState.IsBlocked et
+    /// les routeurs d entrée), donc via HeroIfAny — aucune création de composant.
+    ///
+    /// Pourquoi statique et pourquoi ici : avant, le blocage reposait sur la PHASE de la FSM
+    /// (Trapped) via le flag _isUILocked. Mais ce flag est remis à false dès que la phase
+    /// repasse en Idle (fin d anim, ou flinch après un coup encaissé), et le statut n était
+    /// PAS reconsulté — le héros « épuisé » pouvait donc rejouer après s être fait toucher.
+    /// On interroge désormais le STATUT directement : tant qu il bloque, le héros ne peut rien.
+    /// </summary>
+    public static bool HeroActionsBlocked
+    {
+        get
+        {
+            var h = HeroIfAny;
+            return h != null && h.BlocksAction;
+        }
+    }
+
     private void OnEnable() => StatusRegistry.Register(this);
     private void OnDisable() => StatusRegistry.Unregister(this);
 

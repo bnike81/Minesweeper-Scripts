@@ -871,12 +871,36 @@ public class EnemyInstance : MonoBehaviour,
 
                 EventBus.Publish(new OnNotification
                 {
-                    Message = GetEnemyName() + " — pare !",
+                    Message = "Héros pare — " + GetEnemyName(),
                     Type = NotificationType.Damage
                 });
 
                 Debug.Log("<color=#33DDFF>[Parade]</color> REUSSIE — degats annules");
                 return;                            // <-- aucun degat applique
+            }
+        }
+
+        // ─── Esquive (2b-beta) : ARC en main → ESQUIVE. ───
+        // Meme principe que la parade, mais le heros se decale d'une demi-case vers une case
+        // valide (pas vers l'attaquant). Si une case existe : degats ANNULES, l'ennemi joue son
+        // attaque normalement (il nous rate, pas de recul). Si AUCUNE case n'est dispo : esquive
+        // impossible → le coup PORTE (pas de repli parade).
+        if (tmReact != null && hcReact != null && hcReact.CurrentWeapon == HeroWeapon.Bow)
+        {
+            if (tmReact.ConsumeReaction(tmReact.EsquiveWindowSeconds))
+            {
+                if (hcReact.PlayDodge(transform.position))   // transform = position de l'ennemi
+                {
+                    EventBus.Publish(new OnNotification
+                    {
+                        Message = "Héros esquive — " + GetEnemyName(),
+                        Type = NotificationType.Damage
+                    });
+                    Debug.Log("<color=#33DDFF>[Esquive]</color> REUSSIE — degats annules");
+                    return;                        // <-- aucun degat applique
+                }
+                // Esquive impossible (aucune case valide) : on NE return PAS → le coup porte.
+                Debug.Log("<color=#FF8833>[Esquive]</color> IMPOSSIBLE (aucune case) — le coup porte");
             }
         }
 

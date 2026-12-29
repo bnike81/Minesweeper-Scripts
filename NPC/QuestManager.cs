@@ -77,7 +77,7 @@ public class QuestManager : MonoBehaviour
         EventBus.Publish(new OnNotification
         {
             Message = dialogue,
-            Type = NotificationType.Info
+            Type = NotificationType.Dialogue   // discussion : hors ConsoleBox (deja en DialogueBox)
         });
 
         Debug.Log("<color=#FFCC44>[QuestManager]</color> Quete demarree : retrouver "
@@ -111,7 +111,7 @@ public class QuestManager : MonoBehaviour
         EventBus.Publish(new OnNotification
         {
             Message = shepherdReaction,
-            Type = NotificationType.Info
+            Type = NotificationType.Dialogue   // discussion : hors ConsoleBox (deja en DialogueBox)
         });
 
         EventBus.Publish(new OnXPGained { Amount = 20 });

@@ -109,6 +109,13 @@ public class HeroCombat : MonoBehaviour
     /// <summary>C1-b : réaffiche l'idle de combat (épée en main) après un déplacement.</summary>
     public void RestoreCombatIdle() => _melee?.ShowCombatIdle();
 
+    /// <summary>S4 : après la SORTIE d'épuisement, rejoue la dégaine de l'arme si on est encore
+    /// en confrontation (sinon idle). Appelé par HeroSpriteAnimator en fin d'anim de sortie.</summary>
+    public void DrawAfterFatigue() => _melee?.DrawAfterFatigue();
+
+    /// <summary>S6 : anim de sortie de fatigue en cours (le tour ennemi l'attend entre deux actions).</summary>
+    public bool IsFatigueExiting => _anim != null && _anim.IsFatigueExiting;
+
     /// <summary>C1-c : rengaine l'épée avant un saut (pas de saut arme en main). onDone à la fin.</summary>
     public void SheatheForJump(System.Action onDone)
     { if (_melee != null) _melee.SheatheForJump(onDone); else onDone?.Invoke(); }
@@ -130,6 +137,11 @@ public class HeroCombat : MonoBehaviour
     // =========================================================================
 
     public void FireRanged(Vector2Int cell, Vector3 toWorld) => _ranged?.FireRanged(cell, toWorld);
+
+    /// <summary>Esquive (2b-beta) — arc en main. true si une case valide existe (mouvement
+    /// lance, degats a annuler cote appelant) ; false si esquive impossible (le coup porte).</summary>
+    public bool PlayDodge(Vector3 attackerWorld) => _ranged != null && _ranged.PlayDodge(attackerWorld);
+
     public bool AimOverlayEnabled => _ranged != null && _ranged.AimOverlayEnabled;
     public void ToggleAimOverlay() => _ranged?.ToggleAimOverlay();
     public void DisableAimOverlay() => _ranged?.DisableAimOverlay();
@@ -143,6 +155,9 @@ public class HeroCombat : MonoBehaviour
     public void StopSleeping() => _poses?.StopSleeping();
     public void PlayDeath() => _poses?.PlayDeath();
     public bool IsPlayingDeath => _poses != null && _poses.IsPlayingDeath;
+
+    /// <summary>Duree d'une frame de l'anim de mort (pour synchroniser le rebond-mortel).</summary>
+    public float DeathFrameTime => _poses != null ? _poses.DeathFrameTime : 0.12f;
     public bool IsSleeping => _poses != null && _poses.IsSleeping;
 
     // =========================================================================

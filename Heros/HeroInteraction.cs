@@ -93,6 +93,19 @@ public class HeroInteraction : MonoBehaviour
     {
         var state = HeroState.Instance;
         if (state == null || !state.CollectOnArrival) return;
+
+        // Combat actif : on NE ramasse pas maintenant (pas de ramassage auto en plein combat),
+        // et on GARDE l'intention (CollectOnArrival reste true) pour ramasser des la FIN du combat.
+        // En FUITE, c'est HeroMover.ExecuteMixedPath qui rejoue TryCollect une fois le combat
+        // termine. Garde remonte EN TETE : avant, on consommait CollectOnArrival ici puis on
+        // abandonnait plus bas → l'intention etait perdue et l'item jamais ramasse en fuite.
+        var tmGuard = TurnManager.Instance;
+        if (tmGuard != null && tmGuard.IsActive)
+        {
+            Debug.Log("<color=#FFD700>[HeroInteraction]</color> Collecte differee (combat actif) — intention conservee");
+            return;
+        }
+
         state.CollectOnArrival = false;
 
         var wp = (Vector2)GridToWorld(heroPos);
@@ -113,17 +126,8 @@ public class HeroInteraction : MonoBehaviour
                                  Mathf.RoundToInt(h.transform.position.y / _cellStep));
             if (itemGrid.x != heroPos.x || itemGrid.y != heroPos.y) continue;
 
-            // ─── v13 FIX : ne PAS bloquer si en combat actif ───
-            // Si TurnManager est actif (combat en cours), ne pas ramasser maintenant.
-            // L item sera collecte apres la fin du combat quand le heros
-            // ira sur la case (ou par un clic manuel post-combat).
-            var tm = TurnManager.Instance;
-            if (tm != null && tm.IsActive)
-            {
-                Debug.Log("<color=#FFD700>[HeroInteraction]</color> Item ignore pendant combat actif");
-                return;
-            }
-            // ─── fin check combat ───
+            // (Le garde « combat actif » est desormais EN TETE de TryCollect : si on arrive ici,
+            // le combat n'est pas actif et on peut ramasser.)
 
             var item = ground.ItemData;
 

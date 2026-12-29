@@ -180,7 +180,10 @@ public enum StatBonus
 // Type de notification HUD
 public enum NotificationType
 {
-    Info, Item, Damage, LevelUp, Warning, XP
+    Info, Item, Damage, LevelUp, Warning, XP,
+    // Dialogue : lignes de PNJ/quete deja affichees dans la DialogueBox. Le toast (HUDView) les
+    // montre encore, mais la ConsoleBox les IGNORE (pas de doublon des discussions dans le journal).
+    Dialogue
 }
 // =============================================================================
 // CellContentRules — LA definition de ce qu'est un ennemi (chantier ④, 4a)

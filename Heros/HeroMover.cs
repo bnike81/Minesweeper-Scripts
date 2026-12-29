@@ -90,6 +90,13 @@ public class HeroMover : MonoBehaviour
         }
     }
 
+    // R-2 : exécuter un chemin DÉJÀ calculé (marche + sauts, éventuellement un saut-révélation
+    // final vers une case non révélée). Utilisé par HeroRevealer pour la révélation enchaînée.
+    public IEnumerator RunMixedPath(Vector2Int start, List<Vector2Int> path, IGridContext gm)
+    {
+        yield return StartCoroutine(ExecuteMixedPath(start, path, gm));
+    }
+
     // =========================================================================
     // EXECUTION D'UN CHEMIN MIXTE (J2) — marche + sauts issus de RunAStarJumps
     // =========================================================================
@@ -142,6 +149,17 @@ public class HeroMover : MonoBehaviour
         //     un radius, ou redégaine après un saut encore en confrontation) ;
         //   • plus perçu + épée en main → RENGAINE (on quitte la confrontation) ;
         //   • perçu + déjà en main → rien ; non perçu + pas en main (traversée) → rien.
+        // Collecte d'item en cours à l'arrivée : on LAISSE l'anim Collect se TERMINER avant de
+        // décider dégaine/rengaine, pour que Collect et le dégaine ne se jouent pas en même temps.
+        // (HeroInteraction.TryCollect, appelé dans NotifyArrivalAfterMove, pose IsUILocked pendant
+        // le ramassage puis le libère au callback de ItemPickupUI.) Finir la 1ʳᵉ action, puis la 2ᵉ.
+        var hsCollect = HeroState.Instance;
+        if (hsCollect != null && hsCollect.IsUILocked)
+        {
+            float toCollect = 6f;   // garde-fou > SafetyUnlock (5 s) côté HeroInteraction
+            while (hsCollect.IsUILocked && toCollect > 0f) { toCollect -= Time.deltaTime; yield return null; }
+        }
+
         var combatEnd = HeroCombat.Instance;
         var tmEnd = TurnManager.Instance;
         if (combatEnd != null && tmEnd != null && combatEnd.CurrentWeapon == HeroWeapon.Sword)
@@ -170,6 +188,23 @@ public class HeroMover : MonoBehaviour
         if (_hero != null) _hero.SuppressActionComplete = false;
         if (TurnManager.Instance != null)
             EventBus.Publish(new OnHeroActionComplete());
+
+        // Ramassage POST-FUITE. Si un collect restait en attente a la destination (TryCollect l'a
+        // differe parce que le combat etait actif pendant le trajet) ET que le combat vient de se
+        // TERMINER (fuite → Inactive, resolu par le re-check dans OnHeroActionDone ci-dessus), on
+        // ramasse MAINTENANT — donc APRES la rengaine : ordre « rengaine puis ramassage ». Gere
+        // aussi le cas d'un trajet qui finit par un SAUT (NotifyArrivalAfterMove non rappele).
+        // Si le combat CONTINUE (cas normal, pas de fuite), on ne traine pas l'intention : on la
+        // resout comme avant (report post-combat / clic manuel).
+        var stCollect = HeroState.Instance;
+        if (stCollect != null && stCollect.CollectOnArrival)
+        {
+            var tmC = TurnManager.Instance;
+            if (tmC == null || !tmC.IsActive)
+                HeroInteraction.Instance?.TryCollect(_hero.GridPosition);
+            else
+                stCollect.CollectOnArrival = false;
+        }
     }
 
     private int Cheby(Vector2Int d) => Mathf.Max(Mathf.Abs(d.x), Mathf.Abs(d.y));
@@ -182,64 +217,20 @@ public class HeroMover : MonoBehaviour
     {
         _state.BeginMove("MoveAlongSegments start");
 
-        // ── Stamina : tronquer le trajet (combat uniquement) ────────────────
-        bool _staminaActive = TurnManager.Instance != null && TurnManager.Instance.IsActive;
-        var stam = _staminaActive ? StaminaManager.Instance : null;
-        if (stam != null && segments.Count > 0)
-        {
-            int totalCells = 0;
-            foreach (var seg in segments)
-            {
-                var diff = seg.To - seg.From;
-                totalCells += Mathf.Max(Mathf.Abs(diff.x), Mathf.Abs(diff.y));
-            }
-
-            int affordable = stam.MaxAffordableSteps();
-            if (affordable <= 0 && totalCells > 0)
-            {
-                _state.EndMove("MoveAlongSegments stamina epuise");
-                _anim?.ResetRun();
-                if (HeroCombat.Instance != null && HeroCombat.Instance.IsInCombat)
-                    HeroCombat.Instance.RestoreCombatIdle();   // C1-b : épée en main
-                else
-                    _anim?.SetIdle();
-                EventBus.Publish(new OnNotification
-                { Message = "Épuisé !", Type = NotificationType.Warning });
-                yield break;
-            }
-
-            if (totalCells > affordable)
-            {
-                var truncated = new List<HeroMoveSegment>();
-                int remaining = affordable;
-                foreach (var s in segments)
-                {
-                    var diff = s.To - s.From;
-                    int segCells = Mathf.Max(Mathf.Abs(diff.x), Mathf.Abs(diff.y));
-                    if (segCells <= remaining)
-                    {
-                        truncated.Add(s);
-                        remaining -= segCells;
-                    }
-                    else if (remaining > 0)
-                    {
-                        var dir = Vector2Int.zero;
-                        if (diff.x != 0) dir.x = diff.x > 0 ? 1 : -1;
-                        if (diff.y != 0) dir.y = diff.y > 0 ? 1 : -1;
-                        var partialTo = s.From + dir * remaining;
-                        truncated.Add(new HeroMoveSegment(s.From, partialTo, s.SpriteDir));
-                        remaining = 0;
-                    }
-                    if (remaining <= 0) break;
-                }
-                segments = truncated;
-            }
-            // Consommation cell par cell se fait dans la boucle ci-dessous
-        }
+        // ── Stamina SPATIALE (S1/S2) ─────────────────────────────────────────
+        // Le coût n'est plus lié au drapeau combat mais à la PERCEPTION : un pas coûte 1
+        // seulement si sa case de DÉPART est dans un rayon de perception
+        // (TurnManager.HeroPerceived) ; hors rayon = gratuit et non compté. Le « 1ʳᵉ action
+        // du tour gratuite » (FreeSteps) et le seuil « ≥ 2 pour une action payante » sont
+        // gérés par StaminaManager.StepPerceived(). Plus de troncature a priori (la perception
+        // change au fil du trajet) : on évalue case par case, et on ARRÊTE à l'effondrement.
+        var stam = StaminaManager.Instance;
+        bool collapsed = false;
         // ── Fin stamina ─────────────────────────────────────────────────────
 
         foreach (var seg in segments)
         {
+            if (collapsed) break;
             // Decomposer le segment en cases individuelles pour consommer stamina case par case
             var segDiff = seg.To - seg.From;
             int segCells = Mathf.Max(Mathf.Abs(segDiff.x), Mathf.Abs(segDiff.y));
@@ -254,9 +245,24 @@ public class HeroMover : MonoBehaviour
                 var cellFrom = seg.From + segDir * c;
                 var cellTo = seg.From + segDir * (c + 1);
 
-                // Consommer 1 pt endurance par case (combat uniquement)
-                if (stam != null)
-                    stam.ConsumeMove(1);
+                // S1/S2 : coût SPATIAL. Le pas « compte » s'il se fait EN confrontation :
+                // case de DÉPART perçue (HeroPerceived, temps réel) OU case d'ARRIVÉE perçue
+                // (IsCellPerceived(cellTo)). Tester l'arrivée fait que le pas qui ENTRE dans un
+                // rayon est LUI-MÊME la 1re action (gratuite via free-first). Départ perçu garde
+                // « sortie payante ». Les deux bouts hors rayon : gratuit, non compté.
+                bool srcPerceived = TurnManager.Instance != null && TurnManager.Instance.HeroPerceived;
+                bool dstPerceived = TurnManager.Instance != null && TurnManager.Instance.IsCellPerceived(cellTo);
+                if (stam != null && (srcPerceived || dstPerceived))
+                {
+                    // 1re action du tour gratuite ; sinon 1 pt. À 0 → effondrement : on ARRÊTE le
+                    // trajet (pas non joué). L'état « épuisé » lui-même (statut + notification) est
+                    // posé par StaminaManager à la fin de l'action — une seule logique d'épuisement.
+                    if (stam.StepPerceived() == StaminaManager.MoveStepResult.Collapsed)
+                    {
+                        collapsed = true;
+                        break;   // on NE fait PAS ce pas ; le foreach s'arrête via 'collapsed'
+                    }
+                }
 
                 var wFrom = _hero.GridToWorld(cellFrom);
                 var wTo = _hero.GridToWorld(cellTo);
@@ -277,6 +283,15 @@ public class HeroMover : MonoBehaviour
                 // dissimulation suit le heros case par case pendant qu'il traverse
                 // un nuage — exactement comme l'ancienne lecture positionnelle.
                 _hero.SetGridPosition(cellTo);
+
+                // S1/S2 : SORTIE de perception (depart percu, arrivee non percue) → on rouvre la
+                // fenetre « 1re action gratuite », comme au debut d'un tour heros. Ainsi, en
+                // exploration, re-entrer dans un rayon redonne une action gratuite, et traverser
+                // deux rayons distincts renouvelle la gratuite entre les deux. Tant qu'on reste
+                // percu (meme rayons superposes), pas de rafraichissement. Fait APRES avoir paye
+                // ce pas de sortie (donc la sortie reste payante).
+                if (stam != null && srcPerceived && !dstPerceived)
+                    stam.RefreshFreeAction();
             }
         }
 

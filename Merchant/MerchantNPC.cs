@@ -77,7 +77,7 @@ public class MerchantNPC : MonoBehaviour, IPointerClickHandler, IPointerEnterHan
         EventBus.Publish(new OnNotification
         {
             Message = text,
-            Type = NotificationType.Info
+            Type = NotificationType.Dialogue   // discussion : hors ConsoleBox (deja en DialogueBox)
         });
     }
 
