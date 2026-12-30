@@ -65,6 +65,13 @@ public static class StatusCatalog
     /// retire ce statut selon la valeur d endurance ; voir l en-tête de BuildBuiltIn.</summary>
     public const string Epuise = "epuise";
 
+    /// <summary>Accroupi : MODE furtif (chantier C8). Ce n'est PAS un verrou (blocksAction=false) :
+    /// seule l'ATTAQUE est interdite (gérée hors statut) ; déplacement et déployables restent
+    /// permis. Posé/retiré par l'input CTRL en mode libre, et retiré d'office quand le héros est
+    /// repéré (début de confrontation). L'occultation furtive (se cacher derrière un décor) sera
+    /// branchée sur ce statut en C8.4, par ennemi, au point de perception.</summary>
+    public const string Accroupi = "accroupi";
+
     // =========================================================================
     // Accès
     // =========================================================================
@@ -83,6 +90,7 @@ public static class StatusCatalog
 
     /// <summary>Définition de l épuisement (endurance à 0).</summary>
     public static StatusEffectData EpuiseData => Get(Epuise);
+    public static StatusEffectData AccroupiData => Get(Accroupi);
 
     /// <summary>
     /// Définition d un statut par son identifiant : l asset de
@@ -227,6 +235,19 @@ public static class StatusCatalog
                     displayName: "Épuisé",
                     durationTurns: 0,
                     blocksAction: true,
+                    blocksPerception: false);
+
+            // ─── ACCROUPI : mode furtif (chantier C8) ─────────────────────────
+            // durationTurns = 0 → permanent jusqu au retrait (input CTRL, ou relevé
+            // d office si repéré). blocksAction = false : ce n est PAS un verrou — le
+            // déplacement et les déployables restent permis ; seule l attaque est
+            // bloquée, hors statut (HeroIsCrouched consulté dans RequestAttack/FireRanged).
+            case Accroupi:
+                return Make(
+                    id: Accroupi,
+                    displayName: "Accroupi",
+                    durationTurns: 0,
+                    blocksAction: false,
                     blocksPerception: false);
 
             default:

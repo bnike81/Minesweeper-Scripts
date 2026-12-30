@@ -229,6 +229,25 @@ public class HeroLoadout : MonoBehaviour
             }
         }
 
+        // C8.1 — CTRL bascule l'accroupissement. Hors du gate E/F ci-dessus car la règle est
+        // différente : SE RELEVER est toujours permis (même épuisé/bloqué) ; S'ACCROUPIR n'est
+        // permis qu'en MODE LIBRE (hors combat ET hors perception). En confrontation, CTRL ne
+        // peut donc que relever, jamais accroupir (le relevé d'office au repérage est géré par
+        // TurnManager).
+        if (kb != null && (kb[Key.LeftCtrl].wasPressedThisFrame || kb[Key.RightCtrl].wasPressedThisFrame))
+        {
+            if (StatusHolder.HeroIsCrouched)
+            {
+                StatusHolder.StandUp();
+            }
+            else
+            {
+                var tm = TurnManager.Instance;
+                bool freeMode = tm == null || (!tm.IsActive && !tm.HeroPerceived);
+                if (freeMode) StatusHolder.Crouch();
+            }
+        }
+
         // Anti-glitch : des que le héros se déplace, on range le calque tenu (arme OU objet).
         if (_anim != null && (_anim.WeaponOut || _anim.ObjectOut)
             && _combat != null && !_combat.IsInCombat && !_combat.IsAnimating
@@ -333,7 +352,11 @@ public class HeroLoadout : MonoBehaviour
         _anim.SetWeaponVisible(true);
         yield return StartCoroutine(_anim.PlayAnim(drawBody, drawLayer, _anim.DrawFrameTime));
         // Idle de combat partage = pose « arme en main » de l'arme COURANTE (corps + calque).
-        _anim.SetCombatIdle(_anim.GetLast(drawBody), _anim.GetLast(drawLayer));
+        GetSelProfile(CurrentWeapon, true, out var idleBodyR, out _, out var idleLayerSetR);
+        GetSelProfile(CurrentWeapon, false, out var idleBodyL, out _, out var idleLayerSetL);
+        _anim.SetCombatIdle(
+            _anim.GetLast(idleBodyR), _anim.GetLast(LayerArr(idleLayerSetR, true, s => s.drawRight, s => s.drawLeft)),
+            _anim.GetLast(idleBodyL), _anim.GetLast(LayerArr(idleLayerSetL, false, s => s.drawRight, s => s.drawLeft)));
         // Point 5 : la COURSE en combat suit desormais le set de l'arme COURANTE (ici layer2).
         _anim.SetCurrentWeaponSet(layer2);
     }
@@ -681,7 +704,11 @@ public class HeroLoadout : MonoBehaviour
         _anim.SetWeaponVisible(true);
         yield return StartCoroutine(_anim.PlayAnim(drawBody, drawLayer, _anim.DrawFrameTime));
         // Idle de combat partage = pose « arme en main » de l'arme COURANTE (corps + calque).
-        _anim.SetCombatIdle(_anim.GetLast(drawBody), _anim.GetLast(drawLayer));
+        GetSelProfile(CurrentWeapon, true, out var idleBodyR, out _, out var idleLayerSetR);
+        GetSelProfile(CurrentWeapon, false, out var idleBodyL, out _, out var idleLayerSetL);
+        _anim.SetCombatIdle(
+            _anim.GetLast(idleBodyR), _anim.GetLast(LayerArr(idleLayerSetR, true, s => s.drawRight, s => s.drawLeft)),
+            _anim.GetLast(idleBodyL), _anim.GetLast(LayerArr(idleLayerSetL, false, s => s.drawRight, s => s.drawLeft)));
         // Point 5 : la COURSE en combat suit desormais le set de l'arme COURANTE (ici layer2).
         _anim.SetCurrentWeaponSet(layer2);
         _anim.WeaponOut = true;

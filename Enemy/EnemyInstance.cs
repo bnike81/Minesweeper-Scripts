@@ -806,10 +806,14 @@ public class EnemyInstance : MonoBehaviour,
 
         // Orienter le heros vers l ennemi
         var hero = HeroController.Instance;
-        if (hero != null)
+        var hcFace = HeroCombat.Instance;
+        if (hero != null && hcFace != null)
         {
-            bool enemyOnRight = transform.position.x > hero.transform.position.x;
-            hero.SetIdleFacing(enemyOnRight);
+            // Règle unique : le héros regarde VERS l'ennemi (ou en miroir s'ils sont alignés
+            // verticalement). Remplace l'ancien transform.x > hero.x (qui forçait la droite au
+            // cas aligné, même sens que l'ennemi).
+            hcFace.FaceEnemy(this);
+            hero.SetIdleFacing(hcFace.FaceDroite);
         }
 
         // v11 : feedback visuel — flash + shake en parallele, mais attendus
@@ -856,13 +860,12 @@ public class EnemyInstance : MonoBehaviour,
             if (tmReact.ConsumeReaction(tmReact.ParadeWindowSeconds))
             {
                 var heroT = HeroController.Instance;
-                bool attackFromRight = heroT != null && transform.position.x > heroT.transform.position.x;
 
                 // Dégâts annulés + anim de parade du héros. L'animation d'ATTAQUE de l'ennemi se
                 // joue jusqu'au bout (non coupée) ; le RECUL (déséquilibre) est joué par
                 // EnemyAnimator APRÈS la fin du lunge (via ConsumeParried).
                 _parried = true;
-                hcReact.PlayParry(attackFromRight);  // anim heros (corps + calque arme)
+                hcReact.PlayParry(this);  // anim heros (corps + calque arme) — FACE à l'attaquant
 
                 Vector3 contact = heroT != null
                     ? (transform.position + heroT.transform.position) * 0.5f
@@ -889,7 +892,7 @@ public class EnemyInstance : MonoBehaviour,
         {
             if (tmReact.ConsumeReaction(tmReact.EsquiveWindowSeconds))
             {
-                if (hcReact.PlayDodge(transform.position))   // transform = position de l'ennemi
+                if (hcReact.PlayDodge(transform.position, this))   // transform = position de l'ennemi ; this = attaquant (facing)
                 {
                     EventBus.Publish(new OnNotification
                     {

@@ -140,6 +140,27 @@ public class StatusHolder : MonoBehaviour
         }
     }
 
+    /// <summary>
+    /// Le héros est-il ACCROUPI (mode furtif, chantier C8) ? Lu par l input (bloque l attaque,
+    /// pilote le relevé) et, en C8.4, par la perception (occultation accroupie, par ennemi).
+    /// Via HeroIfAny — lecture seule, aucune création de composant.
+    /// </summary>
+    public static bool HeroIsCrouched
+    {
+        get
+        {
+            var h = HeroIfAny;
+            return h != null && h.Has(StatusCatalog.Accroupi);
+        }
+    }
+
+    /// <summary>Accroupit le héros (pose « accroupi »). Appelé par l input CTRL en mode libre.</summary>
+    public static void Crouch() => Hero?.Apply(StatusCatalog.AccroupiData);
+
+    /// <summary>Relève le héros (retire « accroupi »). Appelé par l input CTRL, et d office quand
+    /// le héros est repéré (début de confrontation).</summary>
+    public static void StandUp() => HeroIfAny?.Remove(StatusCatalog.Accroupi);
+
     private void OnEnable() => StatusRegistry.Register(this);
     private void OnDisable() => StatusRegistry.Unregister(this);
 

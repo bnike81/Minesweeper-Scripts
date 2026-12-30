@@ -190,6 +190,9 @@ public class TurnManager : MonoBehaviour
                 if (ei == null || _perceiving.Contains(ei)) continue;
                 _vigilanceAlerted.Add(ei);
                 ei.GetComponent<EnemyIndicators>()?.ShowAlert();   // "!" (bulle seule)
+                // Le héros se TOURNE vers l'ennemi qui l'alerte (haut/bas/gauche/droite). Ne fire
+                // qu'à l'ENTRÉE en perception ; le déplacement garde sinon son idle de destination.
+                HeroController.Instance?.FaceEnemyForIdle(ei);
             }
             // Sorties : dans l'ancien, plus dans le nouveau → "?" (et on ré-arme l'alerte).
             foreach (var ei in _perceiving)
@@ -527,6 +530,11 @@ public class TurnManager : MonoBehaviour
     {
         Log("Combat active — " + _activeEnemies.Count + " ennemi(s)"
             + (enemyTurnFirst ? " (ennemis d abord)" : ""));
+
+        // C8.1 : le combat s'active = le héros est REPÉRÉ. S'il était accroupi (furtif), il se
+        // relève d'office (l'accroupissement n'existe qu'en mode libre). Le retrait du statut
+        // déclenchera l'anim « se relever » (C8.2).
+        if (StatusHolder.HeroIsCrouched) StatusHolder.StandUp();
 
         // P1 : la couleur découle de la perception temps réel (le héros est forcément perçu
         // ici, puisque le combat s'active). RecomputeThreat → orange si vu.

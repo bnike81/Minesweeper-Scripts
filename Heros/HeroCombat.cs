@@ -55,6 +55,27 @@ public class HeroCombat : MonoBehaviour
     public bool FaceDroite => _facingRight;
     public void SetFacing(bool right) { _facingRight = right; }
 
+    /// <summary>
+    /// Oriente le héros pour faire FACE à un ennemi (source de vérité unique de l'orientation
+    /// en confrontation). S'il y a un décalage horizontal, on regarde vers l'ennemi. Alignés
+    /// VERTICALEMENT (dx=0, l'un au-dessus/dessous de l'autre), on se met en MIROIR de son regard
+    /// — sinon les deux regarderaient du même côté. L'ennemi reste la référence : il décide son
+    /// propre regard, le héros s'y adapte. Appelé à l'attaque, la parade, l'esquive et au rebond.
+    /// </summary>
+    public void FaceEnemy(EnemyInstance enemy)
+    {
+        var hero = HeroController.Instance;
+        if (enemy == null || hero == null) return;
+        int dx = enemy.GridX - hero.GridPosition.x;
+        int dy = enemy.GridY - hero.GridPosition.y;
+        // Combat (sprites côté, gauche/droite) : vers l'ennemi, ou MIROIR de son regard si aligné
+        // verticalement (dx=0) → ennemi regarde à droite ⇒ héros à gauche, et inversement.
+        SetFacing(dx != 0 ? dx > 0 : !enemy.FacingRight);
+        // Idle 4-directions (_lastDir de l'animateur) : vers l'ennemi (haut/bas/gauche/droite).
+        // Nécessaire pour que l'idle (combat OU hors combat) suive la dernière confrontation.
+        hero.SetFacingDir(new Vector2Int(dx, dy));
+    }
+
     // =========================================================================
     // FACADES EQUIPEMENT (HC-c2) — delguent a HeroLoadout
     // =========================================================================
@@ -104,7 +125,8 @@ public class HeroCombat : MonoBehaviour
 
     /// <summary>Parade (2b) : joue l anim de parade corps + arme. Appele a l impact
     /// quand le joueur a clique droit a temps (degats deja annules cote ennemi).</summary>
-    public void PlayParry(bool attackFromRight) => _melee?.PlayParry(attackFromRight);
+    public void PlayParry(EnemyInstance attacker) => _melee?.PlayParry(attacker);   // mêlée (règle miroir)
+    public void PlayParry(bool attackFromRight) => _melee?.PlayParry(attackFromRight); // flèche parée (position)
 
     /// <summary>C1-b : réaffiche l'idle de combat (épée en main) après un déplacement.</summary>
     public void RestoreCombatIdle() => _melee?.ShowCombatIdle();
@@ -140,7 +162,8 @@ public class HeroCombat : MonoBehaviour
 
     /// <summary>Esquive (2b-beta) — arc en main. true si une case valide existe (mouvement
     /// lance, degats a annuler cote appelant) ; false si esquive impossible (le coup porte).</summary>
-    public bool PlayDodge(Vector3 attackerWorld) => _ranged != null && _ranged.PlayDodge(attackerWorld);
+    public bool PlayDodge(Vector3 attackerWorld, EnemyInstance attacker) => _ranged != null && _ranged.PlayDodge(attackerWorld, attacker);
+    public bool PlayDodge(Vector3 attackerWorld) => _ranged != null && _ranged.PlayDodge(attackerWorld); // tir (attaquant non identifié)
 
     public bool AimOverlayEnabled => _ranged != null && _ranged.AimOverlayEnabled;
     public void ToggleAimOverlay() => _ranged?.ToggleAimOverlay();

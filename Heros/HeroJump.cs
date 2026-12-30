@@ -318,7 +318,8 @@ public class HeroJump : MonoBehaviour
         // revelees — ordre directionnel oppose au saut), on prend 1 demi-coeur, et on y
         // repositionne le heros. (P1 = instantane ; l'arc en cloche viendra en P2, l'alerte en P3.)
         var arriveCell = gm.GetCell(landing.x, landing.y);
-        bool landedOnEnemy = (arriveCell != null && arriveCell.IsEnemy) || EnemyAtCell(landing) != null;
+        EnemyInstance bouncedEnemy = EnemyAtCell(landing);   // retenu pour faire FACE a l'ennemi apres le rebond
+        bool landedOnEnemy = (arriveCell != null && arriveCell.IsEnemy) || bouncedEnemy != null;
         if (landedOnEnemy
             && TryComputeBounceCell(landing, landing - from, gm, out Vector2Int bounce))
         {
@@ -358,6 +359,10 @@ public class HeroJump : MonoBehaviour
         if (_hero != null)
         {
             _hero.IsLocked = false;
+            // Orientation : après un REBOND sur ennemi, on finit FACE à lui (grande règle :
+            // rester face au dernier ennemi à avoir agi sur le héros). FaceEnemy(null) = no-op,
+            // donc un saut normal (sans rebond) n'est pas affecté.
+            HeroCombat.Instance?.FaceEnemy(bouncedEnemy);
             _hero.RestoreIdleSprite();
         }
 

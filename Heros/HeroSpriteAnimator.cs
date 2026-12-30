@@ -454,13 +454,17 @@ public class HeroSpriteAnimator : MonoBehaviour
     // pour que tout retour a l'idle affiche l'arme REELLEMENT selectionnee (fini la dague
     // affichee avec l'arc). Un calque vide (arc/javelot sans WeaponVisualSet) => sprite null
     // sur le calque = rien d'affiche, seul le corps tient l'arme — ce qui est correct.
-    private Sprite _combatIdleBody;
-    private Sprite _combatIdleWeapon;
+    // Idle de combat DIRECTIONNEL : on stocke les DEUX côtés (posés à la dégaine) et
+    // ShowCombatIdle choisit selon le regard COURANT (HeroCombat.FaceDroite). Avant, un seul
+    // sprite était figé à l'orientation de la dégaine → l'idle ne suivait pas les changements
+    // de facing (parade/attaque) et le héros « reprenait » l'orientation de la dégaine.
+    private Sprite _combatIdleBodyR, _combatIdleWeaponR;
+    private Sprite _combatIdleBodyL, _combatIdleWeaponL;
 
-    public void SetCombatIdle(Sprite body, Sprite weapon)
+    public void SetCombatIdle(Sprite bodyR, Sprite weaponR, Sprite bodyL, Sprite weaponL)
     {
-        _combatIdleBody = body;
-        _combatIdleWeapon = weapon;
+        _combatIdleBodyR = bodyR; _combatIdleWeaponR = weaponR;
+        _combatIdleBodyL = bodyL; _combatIdleWeaponL = weaponL;
     }
 
     public void ShowCombatIdle()
@@ -468,11 +472,15 @@ public class HeroSpriteAnimator : MonoBehaviour
         // S4 : idem SetIdle — pas de repos de combat par-dessus la boucle de fatigue.
         if (_isFatigued) return;
 
-        if (_sr != null && _combatIdleBody != null) _sr.sprite = _combatIdleBody;
+        bool right = HeroCombat.Instance != null ? HeroCombat.Instance.FaceDroite : _lastDir.x >= 0;
+        Sprite body = right ? _combatIdleBodyR : _combatIdleBodyL;
+        Sprite weapon = right ? _combatIdleWeaponR : _combatIdleWeaponL;
+
+        if (_sr != null && body != null) _sr.sprite = body;
         if (_weaponSr != null)
         {
             _weaponSr.enabled = true;
-            _weaponSr.sprite = _combatIdleWeapon;   // null = calque vide (arc/javelot) → rien, OK
+            _weaponSr.sprite = weapon;   // null = calque vide (arc/javelot) → rien, OK
         }
     }
 

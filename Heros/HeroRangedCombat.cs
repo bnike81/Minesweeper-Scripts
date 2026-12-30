@@ -87,6 +87,7 @@ public class HeroRangedCombat : MonoBehaviour
     private bool CanFireNow()
     {
         if (_core.IsAnimating) return false;
+        if (StatusHolder.HeroIsCrouched) return false;   // C8 : pas de tir accroupi (mode furtif)
         var hs = HeroState.Instance;
         if (hs == null || !hs.CanMove) return false;
         var tm = TurnManager.Instance;
@@ -245,12 +246,16 @@ public class HeroRangedCombat : MonoBehaviour
     /// aucune case dispo (esquive impossible → l'appelant laisse le coup porter). 'attackerWorld'
     /// = position monde de l'attaquant (ennemi melee ou tireur).
     /// </summary>
-    public bool PlayDodge(Vector3 attackerWorld)
+    public bool PlayDodge(Vector3 attackerWorld, EnemyInstance attacker)
     {
         if (!TryComputeDodgeCell(attackerWorld, out Vector2Int target)) return false;
-        StartCoroutine(DodgeRoutine(target));
+        StartCoroutine(DodgeRoutine(target, attacker));
         return true;
     }
+
+    /// <summary>Esquive d'un tir dont l'attaquant n'est connu que par sa position (ProjectileLauncher) :
+    /// pas d'EnemyInstance → orientation par la direction d'esquive (fallback dans DodgeRoutine).</summary>
+    public bool PlayDodge(Vector3 attackerWorld) => PlayDodge(attackerWorld, null);
 
     private bool TryComputeDodgeCell(Vector3 attackerWorld, out Vector2Int target)
     {
@@ -303,18 +308,25 @@ public class HeroRangedCombat : MonoBehaviour
         return true;
     }
 
-    private IEnumerator DodgeRoutine(Vector2Int target)
+    private IEnumerator DodgeRoutine(Vector2Int target, EnemyInstance attacker)
     {
         var hc = HeroController.Instance;
         Vector3 origin = transform.position;
         Vector3 full = hc != null ? hc.GridToWorld(target) : origin;
         Vector3 dodgePos = origin + (full - origin) * Mathf.Clamp01(_dodgeDistance);
 
-        // Facing vers la direction d'esquive (sinon on garde le facing courant).
-        bool right = dodgePos.x > origin.x + 0.001f ? true
-                   : dodgePos.x < origin.x - 0.001f ? false
-                   : _core.FaceDroite;
-        _core.SetFacing(right);
+        // Reste FACE à l'attaquant (grande règle : face au dernier ennemi à avoir agi sur le
+        // héros), même en reculant. À défaut d'attaquant connu, on oriente vers la direction
+        // d'esquive (sinon on garde le facing courant).
+        bool right;
+        if (attacker != null) { _core.FaceEnemy(attacker); right = _core.FaceDroite; }
+        else
+        {
+            right = dodgePos.x > origin.x + 0.001f ? true
+                  : dodgePos.x < origin.x - 0.001f ? false
+                  : _core.FaceDroite;
+            _core.SetFacing(right);
+        }
 
         Sprite[] body = _anim != null ? _anim.DodgeBody(right) : null;
         int n = body != null ? body.Length : 0;

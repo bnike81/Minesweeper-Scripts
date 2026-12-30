@@ -163,7 +163,9 @@ public class HeroMelee : MonoBehaviour
         Sprite[] drawWeapon = _anim.WeaponArr(_combat.FaceDroite, w => w.drawRight, w => w.drawLeft);
         yield return StartCoroutine(_anim.PlayAnim(drawBody, drawWeapon, _anim.DrawFrameTime));
 
-        _anim.SetCombatIdle(_anim.GetLast(drawBody), _anim.GetLast(drawWeapon));
+        _anim.SetCombatIdle(
+            _anim.GetLast(_anim.SwordDraw(true)), _anim.GetLast(_anim.WeaponArr(true, w => w.drawRight, w => w.drawLeft)),
+            _anim.GetLast(_anim.SwordDraw(false)), _anim.GetLast(_anim.WeaponArr(false, w => w.drawRight, w => w.drawLeft)));
         ShowIdle();
 
         _combat.SetLocked(false);
@@ -224,7 +226,9 @@ public class HeroMelee : MonoBehaviour
         Sprite[] drawWeapon = _anim.WeaponArr(_combat.FaceDroite, w => w.drawRight, w => w.drawLeft);
         yield return StartCoroutine(_anim.PlayAnim(drawBody, drawWeapon, _anim.DrawFrameTime));
 
-        _anim.SetCombatIdle(_anim.GetLast(drawBody), _anim.GetLast(drawWeapon));
+        _anim.SetCombatIdle(
+            _anim.GetLast(_anim.SwordDraw(true)), _anim.GetLast(_anim.WeaponArr(true, w => w.drawRight, w => w.drawLeft)),
+            _anim.GetLast(_anim.SwordDraw(false)), _anim.GetLast(_anim.WeaponArr(false, w => w.drawRight, w => w.drawLeft)));
         ShowIdle();
         onDone?.Invoke();
     }
@@ -282,6 +286,18 @@ public class HeroMelee : MonoBehaviour
         return !_combat.FaceDroite;
     }
 
+    /// <summary>L'ennemi qui frappe : l'attaquant du tour en cours en priorité, sinon un ennemi
+    /// en pleine animation. null si indéterminable (ex. dégâts hors tour ennemi) → fallback bool.</summary>
+    private EnemyInstance FindAttacker()
+    {
+        var tm = TurnManager.Instance;
+        if (tm != null && tm.CurrentAttacker != null && !tm.CurrentAttacker.IsDead)
+            return tm.CurrentAttacker;
+        foreach (var ei in EnemyInstance.All)
+            if (ei != null && !ei.IsDead && ei.IsAnimating) return ei;
+        return null;
+    }
+
     private IEnumerator PlayHitAnimation(bool attackFromRight)
     {
         // 6m-2 : l'ordre des handlers OnPlayerDamaged n'est pas garanti. Si c'est NOUS
@@ -313,7 +329,12 @@ public class HeroMelee : MonoBehaviour
         if (hs != null && hs.SM != null)
             smOwned = hs.SM.TryTransitionTo(HeroPhase.Flinching, "PlayHitAnimation start");
 
-        bool lookRight = attackFromRight;
+        // Face à l'attaquant : règle unique via FaceEnemy (vers lui, ou miroir si aligné
+        // verticalement). Fallback sur le bool si l'attaquant n'est pas identifiable.
+        var attacker = FindAttacker();
+        if (attacker != null) _combat.FaceEnemy(attacker);
+        else _combat.SetFacing(attackFromRight);
+        bool lookRight = _combat.FaceDroite;
 
         // S4 : si le héros est ÉPUISÉ, le hurt COUPE la boucle respiration (on la relancera
         // à la fin). Dans cet état on affiche le heurt corps seul (pas d'arme tenue).
@@ -345,17 +366,17 @@ public class HeroMelee : MonoBehaviour
         // Restaurer l idle — ou RELANCER la boucle respiration si toujours épuisé (S4).
         if (_anim.IsFatigued)
         {
-            if (_combat.IsInCombat) _combat.SetFacing(attackFromRight);
+            if (_combat.IsInCombat) _combat.SetFacing(lookRight);
             _anim.ResumeFatigueLoop();
         }
         else if (_combat.IsInCombat)
         {
-            _combat.SetFacing(attackFromRight);
+            _combat.SetFacing(lookRight);
             ShowIdle();
         }
         else
         {
-            HeroController.Instance?.SetIdleFacing(attackFromRight);
+            HeroController.Instance?.SetIdleFacing(lookRight);
         }
 
         _activeHitCoroutine = null;
@@ -371,17 +392,27 @@ public class HeroMelee : MonoBehaviour
     // Degats deja annules cote EnemyInstance ; ici c est purement visuel.
     // =========================================================================
 
-    public void PlayParry(bool attackFromRight)
+    /// <summary>Parade MÊLÉE : face à l'attaquant via la règle unique (vers lui, ou miroir si
+    /// aligné verticalement). Appelée par EnemyInstance à l'impact.</summary>
+    public void PlayParry(EnemyInstance attacker)
     {
         if (!_combat.IsInCombat) return;   // parade = arme melee sortie
+        _combat.FaceEnemy(attacker);
+        StartCoroutine(PlayParryAnim(_combat.FaceDroite));
+    }
+
+    /// <summary>Parade d'une FLÈCHE (tir à distance) : le tireur n'est connu que par sa position,
+    /// donc on oriente par le booléen (le cas miroir dx=0 ne concerne que le corps-à-corps).
+    /// Appelée par ProjectileLauncher.</summary>
+    public void PlayParry(bool attackFromRight)
+    {
+        if (!_combat.IsInCombat) return;
+        _combat.SetFacing(attackFromRight);
         StartCoroutine(PlayParryAnim(attackFromRight));
     }
 
-    private IEnumerator PlayParryAnim(bool attackFromRight)
+    private IEnumerator PlayParryAnim(bool lookRight)
     {
-        bool lookRight = attackFromRight;
-        _combat.SetFacing(attackFromRight);
-
         Sprite[] body = _anim.ParryBody(lookRight);
         Sprite[] weapon = _anim.WeaponArr(lookRight, w => w.parryRight, w => w.parryLeft);
         _anim.SetWeaponVisible(true);
@@ -405,6 +436,7 @@ public class HeroMelee : MonoBehaviour
     {
         if (_combat.IsAnimating) return;
         if (enemy == null || enemy.IsDead) return;
+        if (StatusHolder.HeroIsCrouched) return;   // C8 : pas d'attaque accroupi (mode furtif)
 
         // S5 : l'attaque passe par le compteur « 1re action gratuite / suivantes payantes ».
         // En combo déplacement+attaque, le déplacement a déjà incrémenté le compteur → l'attaque
@@ -453,7 +485,9 @@ public class HeroMelee : MonoBehaviour
         Sprite[] drawWeapon = _anim.WeaponArr(_combat.FaceDroite, w => w.drawRight, w => w.drawLeft);
         yield return StartCoroutine(_anim.PlayAnim(drawBody, drawWeapon, _anim.DrawFrameTime));
 
-        _anim.SetCombatIdle(_anim.GetLast(drawBody), _anim.GetLast(drawWeapon));
+        _anim.SetCombatIdle(
+            _anim.GetLast(_anim.SwordDraw(true)), _anim.GetLast(_anim.WeaponArr(true, w => w.drawRight, w => w.drawLeft)),
+            _anim.GetLast(_anim.SwordDraw(false)), _anim.GetLast(_anim.WeaponArr(false, w => w.drawRight, w => w.drawLeft)));
         ShowIdle();
 
         yield return StartCoroutine(RunAttack(enemy));
@@ -579,9 +613,10 @@ public class HeroMelee : MonoBehaviour
 
     private void UpdateFacing(EnemyInstance enemy)
     {
-        if (enemy == null || HeroController.Instance == null) return;
-        _combat.SetFacing(enemy.transform.position.x
-                    >= HeroController.Instance.transform.position.x);
+        // Source de vérité unique : regarde vers l'ennemi, et en MIROIR s'ils sont alignés
+        // verticalement (dx=0). Corrige le cas « pile au-dessus/dessous » où l'ancien
+        // enemy.x >= hero.x forçait toujours la droite (même sens que l'ennemi).
+        _combat.FaceEnemy(enemy);
     }
 
     private void ShowIdle()

@@ -264,6 +264,22 @@ public class HeroController : MonoBehaviour, ISaveable
 
     public void SetIdleSprite() => _anim?.SetIdle();
 
+    /// <summary>
+    /// Oriente le héros VERS un ennemi pour l'IDLE, en 4 directions (haut/bas/gauche/droite) :
+    /// pose _lastDir de l'animateur (sprite idle front/back/right/left) ET le facing de combat
+    /// gauche/droite (miroir si aligné verticalement, pour les sprites de combat côté). On NE
+    /// rafraîchit PAS le sprite ici : l'idle de fin de déplacement l'affichera. Appelé quand une
+    /// alerte ennemie se déclenche (entrée en perception) pour que le héros se tourne vers elle.
+    /// Comme l'alerte ne se déclenche qu'à l'ENTRÉE en perception et que le déplacement réécrit
+    /// _lastDir à chaque case, seule une entrée SUR LA CASE D'ARRIVÉE fait regarder l'ennemi ;
+    /// une fuite (déjà perçu) garde l'idle de destination.
+    /// </summary>
+    /// <summary>Pose l'orientation 4-directions de l'idle (_lastDir de l'animateur) vers une
+    /// direction, SANS rafraîchir le sprite : l'idle de fin d'action/déplacement l'affichera.</summary>
+    public void SetFacingDir(Vector2Int dir) => _anim?.SetFacing(dir);
+
+    public void FaceEnemyForIdle(EnemyInstance enemy) => HeroCombat.Instance?.FaceEnemy(enemy);
+
     // -------------------------------------------------------------------------
     // Lifecycle
     // -------------------------------------------------------------------------
